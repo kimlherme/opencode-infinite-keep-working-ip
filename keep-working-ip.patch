@@ -1,0 +1,54 @@
+diff --git a/opencode-app/crates/infinite-core/src/engine/probe.rs b/opencode-app/crates/infinite-core/src/engine/probe.rs
+index 9ed78f79..68a2a82d 100644
+--- a/opencode-app/crates/infinite-core/src/engine/probe.rs
++++ b/opencode-app/crates/infinite-core/src/engine/probe.rs
+@@ -898,12 +898,13 @@ async fn hunt_chain(
+             }
+         }
+         let ip = net["ip"].as_str().map(ToOwned::to_owned);
+-        if let Some(ref addr) = ip
+-            && (before.as_deref() == Some(addr.as_str()) || is_burned(addr))
+-        {
+-            continue;
+-        }
+-        if load_saved().fast && force_probe != Some(true) {
++        // A burned or unchanged address is only a hint from an earlier run, never a verdict: the
++        // free quota resets, and WARP tends to hand the same small pool of exits back. Probe it
++        // like any other candidate, so a working exit is kept instead of silently skipped.
++        let reused = ip
++            .as_deref()
++            .is_some_and(|addr| before.as_deref() == Some(addr) || is_burned(addr));
++        if load_saved().fast && force_probe != Some(true) && !reused {
+             let msg = format!(
+                 "{} - not checked (fast mode)",
+                 net["message"].as_str().unwrap_or("")
+@@ -942,6 +943,7 @@ async fn hunt_chain(
+         }
+         let is_tunnel = st().lock().ok().is_some_and(|g| g.warp_tunnel);
+         if state == "limit"
++            && !reused
+             && cur_mode == "WARP"
+             && auto_engine
+             && is_tunnel
+@@ -961,11 +963,16 @@ async fn hunt_chain(
+         // A route picked by hand has nowhere to move on to, so it gets a few more fresh exits;
+         // in Rotate until it works mode, keep looping unless Auto can rotate to another route.
+         if state == "limit" {
+-            limit_streak += 1;
+-            if limit_streak >= limit_streak_max(load_saved().auto_route)
+-                && (!forever || load_saved().auto_route)
+-            {
+-                break;
++            // A re-tested burned/same address is expected to answer "limit"; that says the quota
++            // is still spent on that exit, not that the account is, so it must not fill the
++            // fresh-limit streak that makes Auto give up on the route.
++            if !reused {
++                limit_streak += 1;
++                if limit_streak >= limit_streak_max(load_saved().auto_route)
++                    && (!forever || load_saved().auto_route)
++                {
++                    break;
++                }
+             }
+         } else {
+             limit_streak = 0;

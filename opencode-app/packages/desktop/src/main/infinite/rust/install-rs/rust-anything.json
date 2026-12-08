@@ -1,0 +1,73 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "install.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "install-rs",
+  "exports": [
+    {
+      "name": "installed",
+      "file": "install.ts",
+      "line": 70,
+      "params": [
+        {
+          "name": "tool",
+          "ts_type": "(\"WARP\" | \"WIREGUARD\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "plan",
+      "file": "install.ts",
+      "line": 80,
+      "params": [
+        {
+          "name": "tool",
+          "ts_type": "(\"WARP\" | \"WIREGUARD\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "install",
+      "file": "install.ts",
+      "line": 87,
+      "params": [
+        {
+          "name": "tool",
+          "ts_type": "(\"WARP\" | \"WIREGUARD\")",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "confirmed",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

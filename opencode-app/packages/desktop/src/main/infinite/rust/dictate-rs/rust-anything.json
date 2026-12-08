@@ -1,0 +1,24 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "dictate.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "dictate-rs",
+  "exports": [
+    {
+      "name": "voiceTyping",
+      "file": "dictate.ts",
+      "line": 13,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

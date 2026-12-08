@@ -1,0 +1,8 @@
+version: 2.64.0
+files:
+  - url: https://gitlab.com/api/v4/projects/88367491/packages/generic/opencode-infinite-desktop/2.64.0/OpenCode-Infinite.exe
+    sha512: cMpiHq1SJ2+h033gcNs98YBmTSwwY/5TTYPShTSiYd9Sv8QBHRtO8kpbbCL9Db0ii7EvE4V96t6rzLHMXihqfw==
+    size: 309764580
+path: https://gitlab.com/api/v4/projects/88367491/packages/generic/opencode-infinite-desktop/2.64.0/OpenCode-Infinite.exe
+sha512: cMpiHq1SJ2+h033gcNs98YBmTSwwY/5TTYPShTSiYd9Sv8QBHRtO8kpbbCL9Db0ii7EvE4V96t6rzLHMXihqfw==
+releaseDate: '2026-12-07T14:51:19.476Z'

@@ -1,0 +1,48 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "providers.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "providers-rs",
+  "exports": [
+    {
+      "name": "ensureProviders",
+      "file": "providers.ts",
+      "line": 186,
+      "params": [],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "providerStatus",
+      "file": "providers.ts",
+      "line": 407,
+      "params": [],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "deepaiLogin",
+      "file": "providers.ts",
+      "line": 268,
+      "reason": "checks `instanceof`: class identity does not survive the bridge"
+    },
+    {
+      "name": "saveProviders",
+      "file": "providers.ts",
+      "line": 350,
+      "reason": "checks `instanceof`: class identity does not survive the bridge"
+    }
+  ],
+  "end_state": "bindings"
+}

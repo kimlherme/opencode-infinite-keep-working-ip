@@ -1,0 +1,54 @@
+{"fn":"setMode","args":["WARP"],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":15,"rotateUrl":"","vpnLocations":"","socks":"","chain":"tor, proxy, TOR, nope, warp","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"parseSocks","args":[""],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":25,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":99,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":0,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":3.6,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":14,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":15,"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"setOptions","args":[{"auto":false,"country":"","custom":"","fast":true,"attempts":{"$num":"NaN"},"rotateUrl":"","vpnLocations":"","socks":"","chain":"TOR,PROXY","warpEngine":"auto","burned":2}],"ok":{"$undefined":true}}
+{"fn":"decide","args":[{"now":100000,"last":0,"streak":0,"locked":false,"pending":false}],"ok":{"run":true}}
+{"fn":"decide","args":[{"now":100000,"last":0,"streak":0,"locked":true,"pending":true}],"ok":{"run":false,"retryMs":2000}}
+{"fn":"decide","args":[{"now":100000,"last":0,"streak":0,"locked":true,"pending":false}],"ok":{"run":false,"retryMs":{"$undefined":true}}}
+{"fn":"decide","args":[{"now":100000,"last":99000,"streak":0,"locked":false,"pending":true}],"ok":{"run":false,"retryMs":2000}}
+{"fn":"decide","args":[{"now":100000,"last":99000,"streak":0,"locked":false,"pending":false}],"ok":{"run":false,"retryMs":{"$undefined":true}}}
+{"fn":"decide","args":[{"now":100000,"last":0,"streak":10,"locked":false,"pending":true}],"ok":{"run":false,"pause":true,"retryMs":180000}}
+{"fn":"decide","args":[{"now":100000,"last":0,"streak":9,"locked":false,"pending":false}],"ok":{"run":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156784,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":"ses_1"}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156785,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.rate-limit\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156787,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.go-limit\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156788,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.quota\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156788,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.transport\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156788,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.auth\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967036788,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":"ses_1"}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.step.finished\",\"created\":1795967156789,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"message.part\",\"data\":{\"text\":\"Free usage limit reached. provider.free-limit\"}}"],"ok":{"$undefined":true}}
+{"fn":"limitSession","args":["data: not json"],"ok":{"$undefined":true}}
+{"fn":"limitRetry","args":["event: message\ndata: {\"type\":\"session.retry.scheduled\",\"created\":1795967156789,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":true}
+{"fn":"limitRetry","args":["event: message\ndata: {\"type\":\"session.retry.scheduled\",\"created\":1795967156790,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.transport\",\"message\":\"x\"}}}"],"ok":false}
+{"fn":"limitRetry","args":["event: message\ndata: {\"type\":\"session.retry.scheduled\",\"created\":1795967036790,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":true}
+{"fn":"limitRetry","args":["event: message\ndata: {\"type\":\"session.step.failed\",\"created\":1795967156790,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":false}
+{"fn":"limitSession","args":["event: message\ndata: {\"type\":\"session.retry.scheduled\",\"created\":1795967156790,\"data\":{\"sessionID\":\"ses_1\",\"error\":{\"type\":\"provider.free-limit\",\"message\":\"x\"}}}"],"ok":{"$undefined":true}}
+{"fn":"limitRetry","args":["data: not json"],"ok":false}
+{"fn":"lock","args":["changing the IP"],"ok":{"$function":""}}
+{"fn":"lockHolder","args":[],"ok":"changing the IP (0s)"}
+{"fn":"lock","args":["switching to WARP"],"ok":{"$undefined":true}}
+{"fn":"lock","args":["resetting the limit"],"ok":{"$undefined":true}}
+{"fn":"forceUnlock","args":[],"ok":"changing the IP (0s)"}
+{"fn":"lock","args":["switching to TOR"],"ok":{"$function":""}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"u1","type":"user","text":"audit codebase"},{"id":"a1","type":"assistant","content":[{"type":"reasoning","text":"thinking"},{"type":"tool","name":"read"}],"tokens":{"input":1000,"output":120}},{"id":"i1","type":"idle","outcome":"succeeded"}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"a1","type":"assistant","content":[{"type":"text","text":"ok"}],"tokens":{"output":20}},{"id":"s1","type":"synthetic","text":"auto","metadata":{"autoResume":true}},{"id":"a2","type":"assistant","content":[{"type":"text","text":"partial"}],"tokens":{"output":5},"error":{}},{"id":"i1","type":"idle","outcome":"failed"}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"c1","type":"user","text":"continue"},{"id":"a2","type":"assistant","content":[{"type":"tool","name":"bash"}]},{"id":"i1","type":"idle","outcome":"failed"}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"a1","type":"assistant","content":[{"type":"text","text":"done"}],"tokens":{"output":50}},{"id":"i1","type":"idle","outcome":"succeeded"},{"id":"s1","type":"synthetic","text":"resume","metadata":{"autoResume":true}},{"id":"a2","type":"assistant","content":[],"error":{"type":"provider.free-limit"}},{"id":"c2","type":"user","text":"continue"},{"id":"a3","type":"assistant","content":[],"retry":{"attempt":1}},{"id":"i2","type":"idle","outcome":"failed"}]],"ok":"s1"}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"s0","type":"synthetic","text":"tool completion notification"},{"id":"a1","type":"assistant","content":[],"error":{}}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"u1","type":"user","text":"continue refactoring auth.ts"},{"id":"a1","type":"assistant","content":[],"error":{}}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"c1","type":"user","text":"continue"},{"id":"a2","type":"assistant","content":[],"error":{"type":"provider.free-limit"}},{"id":"i1","type":"idle","outcome":"failed"}]],"ok":{"$undefined":true}}
+{"fn":"findTrailingBarrenResumeId","args":[[{"id":"s1","type":"synthetic","text":"auto","metadata":{"autoResume":true}},{"id":"a2","type":"assistant","content":[]}]],"ok":{"$undefined":true}}
+{"fn":"parseSocks","args":["127.0.0.1:1080"],"ok":{"host":"127.0.0.1","port":1080}}
+{"fn":"parseSocks","args":[" socks5://example.test:1080 "],"ok":{"host":"example.test","port":1080}}
+{"fn":"parseSocks","args":["socks5://user:p%40ss@example.test:1080"],"ok":{"host":"example.test","port":1080,"user":"user","pass":"p@ss"}}
+{"fn":"parseSocks","args":["http://example.test:3128"],"ok":{"$undefined":true}}
+{"fn":"parseSocks","args":["example.test"],"ok":{"$undefined":true}}
+{"fn":"parseSocks","args":["socks5://example.test"],"ok":{"$undefined":true}}
+{"fn":"parseSocks","args":["socks5://:1080"],"ok":{"$undefined":true}}

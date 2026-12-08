@@ -1,0 +1,128 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "vpn-clients.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "vpn-clients-rs",
+  "exports": [
+    {
+      "name": "clientName",
+      "file": "vpn-clients.ts",
+      "line": 50,
+      "params": [
+        {
+          "name": "client",
+          "ts_type": "(\"MULLVAD\" | \"WINDSCRIBE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "installed",
+      "file": "vpn-clients.ts",
+      "line": 52,
+      "params": [
+        {
+          "name": "client",
+          "ts_type": "(\"MULLVAD\" | \"WINDSCRIBE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "pickLocation",
+      "file": "vpn-clients.ts",
+      "line": 60,
+      "params": [
+        {
+          "name": "client",
+          "ts_type": "(\"MULLVAD\" | \"WINDSCRIBE\")",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "locations",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "current",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "string | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "connectClient",
+      "file": "vpn-clients.ts",
+      "line": 67,
+      "params": [
+        {
+          "name": "client",
+          "ts_type": "(\"MULLVAD\" | \"WINDSCRIBE\")",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "location",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; message: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "disconnectClient",
+      "file": "vpn-clients.ts",
+      "line": 87,
+      "params": [
+        {
+          "name": "client",
+          "ts_type": "(\"MULLVAD\" | \"WINDSCRIBE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; message: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "setRunner",
+      "file": "vpn-clients.ts",
+      "line": 46,
+      "reason": "takes or returns a function"
+    }
+  ],
+  "end_state": "bindings"
+}

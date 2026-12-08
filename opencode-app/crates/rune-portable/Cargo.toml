@@ -1,0 +1,19 @@
+[package]
+name = "rune-portable"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Built only by script/build-rune-portable.ts, which embeds a whole Rune bundle; it has no
+# meaning without one, so it stays out of the opencode-app workspace.
+[workspace]
+
+# The exe's icon in Explorer, the taskbar and shortcuts: the app's own .ico.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

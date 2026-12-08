@@ -1,0 +1,196 @@
+//! What a session cost, as Desktop's data store sums it (`session.cost` in
+//! `client/src/solid/data.ts`): a subagent's session its own server total, a root its own plus
+//! every session of its family the app holds. Opening a session lists all its direct subagents
+//! (`session.sync(id, { children: true })`), and `session.usage.updated` keeps each total current
+//! while a step or a subagent runs (`session::events`).
+
+use std::collections::{HashMap, HashSet};
+
+use opencode_kit::client::Request;
+use opencode_kit::model::SessionInfo;
+
+use crate::{App, Source};
+
+impl App {
+    /// Session `id`'s cost in USD, its family's when it's a root. The family is every session
+    /// whose parents the app holds up to `id` (`resolveRoot`); read once per frame for every
+    /// session, so it walks the list a level at a time instead of each session up its parents.
+    pub fn session_cost(&self, id: &str) -> f64 {
+        if self.sessions.len() >= crate::session_catalog::THRESHOLD {
+            return self
+                .kernel
+                .slots
+                .untracked(&crate::session_catalog::CATALOG)
+                .lookup(&self.sessions, id)
+                .map_or(0.0, |(_, cost)| cost);
+        }
+        let Some(info) = self.session(id) else { return 0.0 };
+        if info.parent.is_some() {
+            return info.cost;
+        }
+        let mut total = info.cost;
+        let mut level = vec![id];
+        // A parent cycle can't reach a root, which has no parent; the bound is for depth alone.
+        for _ in 0..32 {
+            let wide: HashSet<&str> = if level.len() > 8 { level.iter().copied().collect() } else { HashSet::new() };
+            let member = |p: &str| if wide.is_empty() { level.contains(&p) } else { wide.contains(p) };
+            let next: Vec<&SessionInfo> = self.sessions.iter().filter(|s| s.parent.as_deref().is_some_and(member)).collect();
+            if next.is_empty() {
+                break;
+            }
+            total += next.iter().map(|s| s.cost).sum::<f64>();
+            level = next.iter().map(|s| s.id.as_str()).collect();
+        }
+        total
+    }
+
+    /// Lists every direct subagent session of `id`, so its family's cost counts them.
+    pub(crate) fn list_children(&self, id: &str) {
+        if let Source::Live { requests: Some(r), .. } = &*self.source {
+            r.send(Request::Children(id.to_owned())).ok();
+        }
+    }
+
+    /// Index of the first row matching `id` in `self.sessions`, via the cached `CATALOG` index
+    /// once `self.sessions.len() >= THRESHOLD` (keyed on `(Tracked::id, Tracked::version)`),
+    /// falling back to a linear untracked scan below threshold, when the slot is absent, or if
+    /// `(id, version) == (0, 0)` (which matches `Catalog`'s uninitialized default snapshot key).
+    pub(crate) fn session_index(&self, id: &str) -> Option<usize> {
+        let sessions = rune::Tracked::untracked(&self.sessions);
+        if sessions.len() >= crate::session_catalog::THRESHOLD
+            && (rune::Tracked::id(&self.sessions), rune::Tracked::version(&self.sessions)) != (0, 0)
+            && let Some(catalog) = self.kernel.slots.try_untracked(&crate::session_catalog::CATALOG)
+        {
+            return catalog.lookup_index(&self.sessions, id);
+        }
+        sessions.iter().position(|x| x.id == id)
+    }
+
+    /// The answer to [`App::list_children`]: each subagent session joins the list, or updates
+    /// the one it holds. Returns `true` only when `recent_page` or `self.sessions` changed;
+    /// leaves `self.sessions` untouched (zero `Tracked` bumps, zero `CATALOG` rebuilds) when
+    /// every child matches its existing row on all fields.
+    pub(crate) fn children_listed(&mut self, sessions: Vec<SessionInfo>) -> bool {
+        if sessions.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let mut iter = sessions.into_iter();
+        // Fast path: stay read-only on `self.sessions` while every child matches so `CATALOG`
+        // stays warm with zero heap allocations and zero `DerefMut` bumps.
+        let (first_info, first_idx) = loop {
+            let Some(mut info) = iter.next() else {
+                return changed;
+            };
+            if rune::Tracked::untracked(&self.recent_page).would_record_info(&info) {
+                self.recent_page.record_info(&info);
+                changed = true;
+            }
+            match self.session_index(&info.id) {
+                Some(idx) => {
+                    let old = &rune::Tracked::untracked(&self.sessions)[idx];
+                    info.viewed = info.viewed.max(old.viewed);
+                    if !session_info_eq(old, &info) {
+                        break (info, Some(idx));
+                    }
+                }
+                None => break (info, None),
+            }
+        };
+        // Slow path: pre-resolve remaining IDs against the still-unmutated `self.sessions` /
+        // `CATALOG` so writing below bumps `Tracked::version` once and never rebuilds `CATALOG`
+        // mid-loop. Only in-place updates and appends occur below, so existing indices stay valid.
+        let rest: Vec<(SessionInfo, Option<usize>)> = iter
+            .map(|info| {
+                let idx = self.session_index(&info.id);
+                (info, idx)
+            })
+            .collect();
+        let mut pushed: HashMap<String, usize> = HashMap::new();
+        let track_pushed = !rest.is_empty();
+        let rows = &mut *self.sessions;
+        match first_idx {
+            Some(idx) => rows[idx] = first_info,
+            None => {
+                if track_pushed {
+                    pushed.insert(first_info.id.clone(), rows.len());
+                }
+                rows.push(first_info);
+            }
+        }
+        for (mut info, existing) in rest {
+            if rune::Tracked::untracked(&self.recent_page).would_record_info(&info) {
+                self.recent_page.record_info(&info);
+            }
+            match existing.or_else(|| pushed.get(&info.id).copied()) {
+                Some(idx) => {
+                    let old = &rows[idx];
+                    info.viewed = info.viewed.max(old.viewed);
+                    if !session_info_eq(old, &info) {
+                        rows[idx] = info;
+                    }
+                }
+                None => {
+                    pushed.insert(info.id.clone(), rows.len());
+                    rows.push(info);
+                }
+            }
+        }
+        true
+    }
+
+    /// `session.usage.updated`: a session's server total moved.
+    pub(crate) fn usage_updated(&mut self, sid: &str, cost: Option<f64>) -> bool {
+        let Some(cost) = cost else { return false };
+        let Some(idx) = self.session_index(sid) else { return false };
+        if rune::Tracked::untracked(&self.sessions)[idx].cost.to_bits() == cost.to_bits() {
+            return false;
+        }
+        self.sessions[idx].cost = cost;
+        true
+    }
+}
+
+/// Exhaustive field-for-field equality for [`SessionInfo`], using bit equality on `cost` so
+/// `NaN` does not trigger repeated writes and `-0.0` vs `+0.0` stays faithful. Exhaustive
+/// destructuring guarantees any newly added field must be compared here to compile.
+pub(crate) fn session_info_eq(a: &SessionInfo, b: &SessionInfo) -> bool {
+    let SessionInfo {
+        id,
+        parent,
+        project,
+        title,
+        directory,
+        updated,
+        model,
+        cost,
+        idle,
+        viewed,
+        busy,
+        agent,
+        created,
+        outcome,
+        revert,
+        archived,
+        metadata,
+        browser,
+    } = a;
+    *id == b.id
+        && *parent == b.parent
+        && *project == b.project
+        && *title == b.title
+        && *directory == b.directory
+        && *updated == b.updated
+        && *model == b.model
+        && cost.to_bits() == b.cost.to_bits()
+        && *idle == b.idle
+        && *viewed == b.viewed
+        && *busy == b.busy
+        && *agent == b.agent
+        && *created == b.created
+        && *outcome == b.outcome
+        && *revert == b.revert
+        && *archived == b.archived
+        && *metadata == b.metadata
+        && *browser == b.browser
+}

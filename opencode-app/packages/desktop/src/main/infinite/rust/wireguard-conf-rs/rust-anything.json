@@ -1,0 +1,31 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "wireguard-conf.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "wireguard-conf-rs",
+  "exports": [
+    {
+      "name": "parseWireGuardConf",
+      "file": "wireguard-conf.ts",
+      "line": 32,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "({ ok: true; conf: {\n  interface: { privateKey: string; address: string[]; dns?: string[] }\n  peers: { publicKey: string; endpoint: string; allowedIPs: string[]; presharedKey?: string; keepalive?: number }[]\n} } | { ok: false; errors: string[] })",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

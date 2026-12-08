@@ -1,0 +1,118 @@
+name: desktop-macos
+
+# Builds the macOS desktop app without a Mac in the room: electron-builder refuses to pack a .app
+# anywhere but macOS ("Build for macOS is supported only on macOS" in app-builder-lib's packager),
+# so the work runs on GitHub's macOS runners and the artifacts come back unsigned-but-ad-hoc-signed.
+#
+# Dispatch it, then download OpenCode-mac-<arch>.zip from the run's artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cli_channel:
+        description: "CLI channel baked into the binary; the desktop service name comes from it"
+        default: "infinite-desktop-2.2.8"
+        required: true
+      version:
+        description: "Version stamped into the app and the CLI (empty = package.json versions)"
+        default: ""
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: darwin-${{ matrix.arch }}
+    runs-on: macos-14
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The CLI package name the desktop looks for is cli-darwin-x64-baseline, so the x64 CLI build
+          # targets darwin-x64-baseline while the desktop keeps OPENCODE_TARGET=darwin-x64.
+          - arch: arm64
+            cli_target: darwin-arm64
+            install_cpu: arm64
+            wireproxy_asset: wireproxy_darwin_arm64.tar.gz
+          - arch: x64
+            cli_target: darwin-x64-baseline
+            install_cpu: "*"
+            wireproxy_asset: wireproxy_darwin_amd64.tar.gz
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      # node-pty ships per-platform prebuilds, so the install has to be aimed at the target.
+      - name: Install
+        run: bun install --os=darwin --cpu=${{ matrix.install_cpu }}
+
+      # wireproxy is gitignored (it is a 10 MB third-party binary), but WARP needs the matching
+      # Mach-O at runtime. Fetch the pinned release here instead of committing it.
+      - name: Fetch wireproxy
+        run: |
+          set -euo pipefail
+          mkdir -p packages/desktop/resources/bin
+          curl -fsSL -o "$RUNNER_TEMP/${{ matrix.wireproxy_asset }}"             "https://github.com/windtf/wireproxy/releases/download/v1.1.3/${{ matrix.wireproxy_asset }}"
+          tar -xzf "$RUNNER_TEMP/${{ matrix.wireproxy_asset }}" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/wireproxy"             "packages/desktop/resources/bin/wireproxy-darwin-${{ matrix.arch }}"
+
+      # 1. The CLI the app bundles. It must come from this source: the published CLI has no Infinite
+      #    providers, and the channel string is what names the background service (service-<channel>.json).
+      - name: Build CLI
+        working-directory: packages/cli
+        run: bun run build
+        env:
+          OPENCODE_CHANNEL: ${{ inputs.cli_channel }}
+          OPENCODE_VERSION: ${{ inputs.version }}
+          OPENCODE_TARGET: ${{ matrix.cli_target }}
+
+      # 2. The Electron app: copies resources/opencode-cli out of packages/cli/dist, then electron-vite.
+      - name: Build desktop
+        working-directory: packages/desktop
+        run: bun run build
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_VERSION: ${{ inputs.version }}
+          OPENCODE_TARGET: darwin-${{ matrix.arch }}
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      # 3. Pack: electron-builder --dir with mac.identity=null, then tar of the .app (tar keeps the
+      #    framework symlinks and the executable bits, zip on its own would not).
+      - name: Pack
+        working-directory: packages/desktop
+        timeout-minutes: 60
+        run: bun run pack
+        env:
+          OPENCODE_CHANNEL: prod
+          OPENCODE_VERSION: ${{ inputs.version }}
+          OPENCODE_TARGET: darwin-${{ matrix.arch }}
+
+      # 4. Ad-hoc sign. Apple Silicon refuses to run an unsigned Mach-O, and electron-updater's
+      #    signature check wants a valid bundle, so a free signature is the minimum, not a nicety.
+      - name: Ad-hoc sign and zip
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg"
+          tar -xf "../../dist/desktop/opencode-desktop-mac-${{ matrix.arch }}.app.tar" -C "$RUNNER_TEMP/pkg"
+          APP="$RUNNER_TEMP/pkg/OpenCode.app"
+          test -d "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" "../../dist/desktop/OpenCode-mac-${{ matrix.arch }}.zip"
+        working-directory: packages/desktop
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: |
+            dist/desktop/OpenCode-mac-${{ matrix.arch }}.zip
+            dist/desktop/opencode-desktop-mac-${{ matrix.arch }}.app.tar
+          if-no-files-found: error

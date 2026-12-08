@@ -1,0 +1,7 @@
+{"fn":"pickLocation","args":["MULLVAD",["se","de"],"se"]}
+{"fn":"pickLocation","args":["MULLVAD",[]]}
+{"fn":"pickLocation","args":["WINDSCRIBE",[]]}
+{"fn":"connectClient","args":["MULLVAD","se"]}
+{"fn":"installed","args":["MULLVAD"]}
+{"fn":"disconnectClient","args":["WINDSCRIBE"]}
+{"fn":"installed","args":["WINDSCRIBE"]}

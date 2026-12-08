@@ -1,0 +1,1077 @@
+{"fn":"clientName","args":["line1\nline2"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  a:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["straße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bom"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.path"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["é"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello world"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[""],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparated  padded  "],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["src/a/b.ts😀"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leadingtrailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":.leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abcstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mix"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ΣΊΣΥΦΟΣ"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abcabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ab"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀ca..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀c{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1key_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["src/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomemoji 👍🏽 mix"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1a..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello:"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomtrailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abline1\nline2"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemskey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparatedabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abcHELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mixHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLOkey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["straßetab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2HELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing.hello world"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a.b.cİstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  "],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀:"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀cé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomsrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["helloa..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["straße  padded  "],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödéa😀b😀c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1a"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello World:"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ésrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1abc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leadingHELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödéa.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a..bkey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  HELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparated:"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a..bstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.pathkey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello Worldé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["aline1\nline2"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2abc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomtab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemsé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello Worldabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  İstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ΣΊΣΥΦΟΣabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödékey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿boma.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomkey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éemoji 👍🏽 mix"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparatedtab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀cİstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparatedHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLO{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leadinga"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a.b.cab"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomhello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mixa.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.pathtab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello Worldsrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemsemoji 👍🏽 mix"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abcns:key.path"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} items{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["./x/**/*.jsonabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1a:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  a..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["src/a/b.ts.leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbul{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["日本語のテキストtrailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿boma"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbulé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":a:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éhello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀hello world"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["日本語のテキストhello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a:b:cé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparatedhello world"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["src/a/b.ts./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["key_name-1a.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éa:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbulstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.path:"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  :"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["./x/**/*.jsonsrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["helloHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["éİstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["é./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing../x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello worldline1\nline2"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["./x/**/*.json😀"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2ab"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödéa..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀a..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mixstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["Hello Worlda:b:c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ΣΊΣΥΦΟΣa"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemsHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abtab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödéé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀  padded  "],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a.b.c😀"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bom日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a:b:cHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":İstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":a.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.path{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbulhello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello worldİstanbul"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀a😀b😀c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  😀"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["helloline1\nline2"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomHELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemsa.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bomns:key.path"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLOab"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀cab"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a.b.cHello World"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello world日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b😀ca"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":a..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mixé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ékey_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbul.leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLOabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["tab\tseparatedünïcödé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["./x/**/*.jsonΣΊΣΥΦΟΣ"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leading.leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leadingstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing.trailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a..btrailing."],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ünïcödéa"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[".leadinga..b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["emoji 👍🏽 mix./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["İstanbultab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["😀HELLO"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["aünïcödé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing.a😀b😀c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":hello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["{name} has {count} itemsünïcödé"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.pathabc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["日本語のテキストsrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["﻿bom.leading"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["abc  padded  "],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["line1\nline2a.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello world﻿bom"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["  padded  tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing.a.b.c"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["hello日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.path﻿bom"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLOhello"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ns:key.path日本語のテキスト"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["trailing.emoji 👍🏽 mix"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":[":key_name-1"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["HELLOstraße"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["héllo wörld"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["👍🏽 thumbs"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["日本語"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["ılık ırmak"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["👨‍👩‍👧 family"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a😀b"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a²b x½ y①"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["aⅠb Ⅻ"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["a𐐀b 𝐀bc"],"ok":{"$undefined":true}}
+{"fn":"clientName","args":["कि ٣٤"],"ok":{"$undefined":true}}
+{"fn":"installed","args":["a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.jsona..b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing."],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1é"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿bom😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straße"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[""],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1trailing."],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mix  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abc"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣa"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣhello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a..b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éhello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straßeé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["helloa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[":"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbultab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello Worldhello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ünïcödéünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["é"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello worlda"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.cé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbulline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abc./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿bomΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  é"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキスト./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.jsonstraße"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ:"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["😀a"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a..bHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello worldΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.pathkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a:b:cİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mixünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀c日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2hello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  line1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.cemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["src/a/b.tsHello World"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing.src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éa..b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leadingΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["😀Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello Worlda.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキストΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[":tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abchello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello World:"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキストabc"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["helloab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello worldns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2a"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a:b:cé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.ckey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["aba..b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} itemssrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[":ab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mix﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.ctrailing."],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mix😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éstraße"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["tab\tseparated:"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbulİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキストünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["key_name-1a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leadingHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["é﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.cİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing.a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["src/a/b.tsabc"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿bomab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello world./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  :"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straße.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abcHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["src/a/b.tstab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["aba😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿boma.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straßeline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leadingline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLOa"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["😀hello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abc:"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} itemsa😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello Worlda"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.csrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello worldkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLOstraße"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["😀a😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["hello worlda..b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.ca😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} items.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straßeHello World"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leading{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ünïcödé😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2trailing."],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀cİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing.{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.json.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["line1\nline2{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.jsona.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["helloa😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキスト.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a.b.chello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀c😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["tab\tseparated.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello WorldHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLO:"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mixline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["aé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing..leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.path日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLOsrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["trailing.hello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a..bHello World"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.json日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["src/a/b.tshello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀cline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbula:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀csrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abhello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["﻿bomemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a:b:cHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLO日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.patha.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.jsonemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["HELLOa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.pathsrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbul😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語のテキストab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["helloİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} itemshello world"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello World  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["./x/**/*.jsonkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a..bünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b😀c  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a..bΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["emoji 👍🏽 mixHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["straßesrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["éΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.path{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[":😀"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello Worldhello"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} itemsab"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ünïcödéline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abc.leading"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["Hello Worldsrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[":é"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["abcemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["tab\tseparated./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  ./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":[".leadingabc"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ns:key.pathstraße"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["İstanbul日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["  padded  trailing."],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["{name} has {count} items  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["héllo wörld"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["👍🏽 thumbs"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["日本語"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["ılık ırmak"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["👨‍👩‍👧 family"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a😀b"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a²b x½ y①"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["aⅠb Ⅻ"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["a𐐀b 𝐀bc"],"error":"exes[client] is not iterable"}
+{"fn":"installed","args":["कि ٣٤"],"error":"exes[client] is not iterable"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["d",["abc"],"hello world"],"ok":"abc"}
+{"fn":"pickLocation","args":["ünïcödé",["﻿bom","line1\nline2"],"a.b.c"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["a😀b😀c",["emoji 👍🏽 mix",".leading"]],"ok":".leading"}
+{"fn":"pickLocation","args":["hello",["😀:"],{"$undefined":true}],"ok":"😀:"}
+{"fn":"pickLocation","args":["a:b:c",["tab\tseparated","src/a/b.ts"],"a😀b😀c"],"ok":"src/a/b.ts"}
+{"fn":"pickLocation","args":["﻿bom",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["hello",["trailing..leading","  padded  "],"ΣΊΣΥΦΟΣ"],"ok":"  padded  "}
+{"fn":"pickLocation","args":["lo",[],"hello"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["src/a/b.ts",["./x/**/*.json"],{"$undefined":true}],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["tab\tseparated",[],"tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["",["  padded  ","emoji 👍🏽 mix",":"],{"$undefined":true}],"ok":"emoji 👍🏽 mix"}
+{"fn":"pickLocation","args":["} items",["straße","abca😀b😀c"],"{name} has {count} items"],"ok":"abca😀b😀c"}
+{"fn":"pickLocation","args":[".leading",["İstanbul"],"./x/**/*.json"],"ok":"İstanbul"}
+{"fn":"pickLocation","args":["",["hello world","./x/**/*.json",":a"],"😀"],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["ünïcödé",["﻿bom.leading"],"CÖD"],"ok":"﻿bom.leading"}
+{"fn":"pickLocation","args":["a",["hello:",".leading","a..bkey_name-1"],"abc"],"ok":".leading"}
+{"fn":"pickLocation","args":["c",[],"a:b:c"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["trailing.",["a"],{"$undefined":true}],"ok":"a"}
+{"fn":"pickLocation","args":["ab",[],"a.b.c.leading"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["src/a/b.ts",["a.b.cé","abc","Hello World"],"r"],"ok":"abc"}
+{"fn":"pickLocation","args":["line1\nline2",["a..b"]],"ok":"a..b"}
+{"fn":"pickLocation","args":["é",[],"trailing."],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a😀b😀c",[],"{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a..b",["a😀b😀c","hello","😀"]],"ok":"hello"}
+{"fn":"pickLocation","args":["﻿bom",[],"bom"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a..b.leading",["","ünïcödé",""],"HELLOhello world"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["  padded  ΣΊΣΥΦΟΣ",["abc"],"./x/**/*.json"],"ok":"abc"}
+{"fn":"pickLocation","args":["abc",["a..b","ünïcödé","{name} has {count} items"]],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["./x/**/*.json",[],"*"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["é",[],"́"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["  padded  ",["hello world",":"],"﻿bom"],"ok":":"}
+{"fn":"pickLocation","args":["HELLO",["é﻿bom"],"ELL"],"ok":"é﻿bom"}
+{"fn":"pickLocation","args":["😀emoji 👍🏽 mix",[],"tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a😀b😀c",["src/a/b.ts./x/**/*.json"],"😀"],"ok":"src/a/b.ts./x/**/*.json"}
+{"fn":"pickLocation","args":["😀",[],"key_name-1"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["HELLOsrc/a/b.ts",["trailing.","./x/**/*.json","  padded  "],".leading"],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["hello:",["a..b","./x/**/*.json"],"ΣΊΣΥΦΟΣ"],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["straße",[],".leading"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":[".leadinga:b:c",["ünïcödé  padded  ","./x/**/*.json","ab"],"ΣΊΣΥΦΟΣ"],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["a",["a:b:cHELLO"],"line1\nline2"],"ok":"a:b:cHELLO"}
+{"fn":"pickLocation","args":["ns:key.path",[],"a"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["HELLO",["  padded  ",".leading","HELLO"]],"ok":".leading"}
+{"fn":"pickLocation","args":["a..b﻿bom",["abc"],".B﻿BO"],"ok":"abc"}
+{"fn":"pickLocation","args":["src/a/b.ts",["emoji 👍🏽 mix","ns:key.path"],"日本語のテキスト  padded  "],"ok":"ns:key.path"}
+{"fn":"pickLocation","args":["キスト",["key_name-1","é"],"日本語のテキスト"],"ok":"é"}
+{"fn":"pickLocation","args":["ME-1",[],"key_name-1"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["hello",[],"hello"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["src/a/b.ts",["a..b","😀"],"./x/**/*.json"],"ok":"😀"}
+{"fn":"pickLocation","args":["HELLO",["key_name-1./x/**/*.json","ab",""],"a..ba"],"ok":"ab"}
+{"fn":"pickLocation","args":["./x/**/*.json",["ns:key.path","ns:key.patha"]],"ok":"ns:key.patha"}
+{"fn":"pickLocation","args":["a😀b😀c",[],"a😀b😀c﻿bom"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":[":",["Hello World","İstanbul",".leading"],"key_name-1a..b"],"ok":"İstanbul"}
+{"fn":"pickLocation","args":["line1\nline2",[],"tab\tseparatedsrc/a/b.ts"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["straße",["日本語のテキストünïcödé","ΣΊΣΥΦΟΣ"],"TR"],"ok":"ΣΊΣΥΦΟΣ"}
+{"fn":"pickLocation","args":["asrc/a/b.ts",["abc","abcabc","line1\nline2"],"a:b:c"],"ok":"abcabc"}
+{"fn":"pickLocation","args":[":",["tab\tseparated","hellotrailing."],"{name} has {count} itemsabc"],"ok":"hellotrailing."}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["ahello world","ünïcödé"],"hello"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["src/a/b.ts",["ab"],"emoji 👍🏽 mix"],"ok":"ab"}
+{"fn":"pickLocation","args":["hello worlda",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2",["trailing.","trailing.hello"],{"$undefined":true}],"ok":"trailing.hello"}
+{"fn":"pickLocation","args":["emoji",["😀﻿bom","a.b.c","abc"],"emoji 👍🏽 mix"],"ok":"a.b.c"}
+{"fn":"pickLocation","args":["src/a/b.ts",["tab\tseparated"],"key_name-1"],"ok":"tab\tseparated"}
+{"fn":"pickLocation","args":["Hello World",["{name} has {count} items","src/a/b.tstrailing.","ünïcödé"],"ΣΊΣΥΦΟΣ"],"ok":"src/a/b.tstrailing."}
+{"fn":"pickLocation","args":["tab\tseparated",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["日本語のテキスト",["straße"],":"],"ok":"straße"}
+{"fn":"pickLocation","args":["./x/**/*.json{name} has {count} items",["a","./x/**/*.json","tab\tseparated"],"hello"],"ok":"./x/**/*.json"}
+{"fn":"pickLocation","args":["trailing.",["ΣΊΣΥΦΟΣ","hello world"],"tab\tseparated"],"ok":"hello world"}
+{"fn":"pickLocation","args":["İstanbul",["ünïcödé"]],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["hello world",["a..b./x/**/*.json","a.b.c"],{"$undefined":true}],"ok":"a.b.c"}
+{"fn":"pickLocation","args":["日本語のテキスト",["ns:key.pathHello World","straßeé","﻿bom"],"İstanbul"],"ok":"straßeé"}
+{"fn":"pickLocation","args":["a:b:cabc",["ns:key.path","hello world","tab\tseparated"],{"$undefined":true}],"ok":"hello world"}
+{"fn":"pickLocation","args":["İstanbul",["日本語のテキスト"],{"$undefined":true}],"ok":"日本語のテキスト"}
+{"fn":"pickLocation","args":["İstanbul",[],"trailing.ns:key.path"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2😀",["straße","a..b","😀"],{"$undefined":true}],"ok":"a..b"}
+{"fn":"pickLocation","args":["İstanbula.b.c",["a😀b😀c","","ünïcödéa:b:c"],"key_name-1ünïcödé"],"ok":""}
+{"fn":"pickLocation","args":[".leading",["{name} has {count} items"],"ünïcödé"],"ok":"{name} has {count} items"}
+{"fn":"pickLocation","args":["a",["Hello Worldünïcödé","key_name-1"],"key_name-1"],"ok":"Hello Worldünïcödé"}
+{"fn":"pickLocation","args":[":",["  padded  hello world","日本語のテキスト","straße"],":"],"ok":"日本語のテキスト"}
+{"fn":"pickLocation","args":["EY_NAME-1",["ab",".leading"],"key_name-1"],"ok":".leading"}
+{"fn":"pickLocation","args":["src/a/b.ts",["hello world","hello.leading"],{"$undefined":true}],"ok":"hello.leading"}
+{"fn":"pickLocation","args":["HELLO",["﻿bom","straßestraße","Hello WorldHello World"],"trailing.:"],"ok":"straßestraße"}
+{"fn":"pickLocation","args":["ab",["line1\nline2"],"trailing.HELLO"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["Hello World",[".leading","﻿bom","é"],"é"],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["SEPAR",["abemoji 👍🏽 mix",".leading﻿bom","ns:key.path"],"tab\tseparated"],"ok":".leading﻿bom"}
+{"fn":"pickLocation","args":["src/a/b.ts",["ns:key.path","  padded  ","日本語のテキスト"]],"ok":"  padded  "}
+{"fn":"pickLocation","args":["HELLO",["日本語のテキスト","a:b:c","key_name-1"],{"$undefined":true}],"ok":"a:b:c"}
+{"fn":"pickLocation","args":["  padded  ",["ab","a"],"trailing."],"ok":"a"}
+{"fn":"pickLocation","args":["ab",["key_name-1"],"b"],"ok":"key_name-1"}
+{"fn":"pickLocation","args":["line1\nline2",["日本語のテキスト","tab\tseparated"],"  padded  {name} has {count} items"],"ok":"tab\tseparated"}
+{"fn":"pickLocation","args":["a..b",["﻿bom","Hello World",""],"a..b"],"ok":"Hello World"}
+{"fn":"pickLocation","args":["key_name-1",[],"Y_NAME-"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["straße./x/**/*.json",["ns:key.path","a..b","trailing.a..b"],"İstanbul"],"ok":"a..b"}
+{"fn":"pickLocation","args":["Hello Worldsrc/a/b.ts",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2",[""],{"$undefined":true}],"ok":""}
+{"fn":"pickLocation","args":["﻿bom",["./x/**/*.json","😀","hello"],"key_name-1"],"ok":"😀"}
+{"fn":"pickLocation","args":["a",[],"ab"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["キ",["ΣΊΣΥΦΟΣ","﻿bom","a..b"],"日本語のテキスト"],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["日本語のテキスト","abc","a"]],"ok":"abc"}
+{"fn":"pickLocation","args":[".leading",["ünïcödé","ünïcödé"],"HELLO"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["src/a/b.ts",["emoji 👍🏽 mix",""],"ns:key.path"],"ok":""}
+{"fn":"pickLocation","args":["日本語のテキスト",["Hello World  padded  ","a..b"],"src/a/b.ts"],"ok":"a..b"}
+{"fn":"pickLocation","args":["key_name-1",["a:b:cstraße","Hello World"],"line1\nline2src/a/b.ts"],"ok":"Hello World"}
+{"fn":"pickLocation","args":[".leading",["  padded  hello","line1\nline2hello","tab\tseparated"],{"$undefined":true}],"ok":"line1\nline2hello"}
+{"fn":"pickLocation","args":["d",[],".leading"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["emoji 👍🏽 mix",["a:b:c","Hello Worldsrc/a/b.ts"],{"$undefined":true}],"ok":"Hello Worldsrc/a/b.ts"}
+{"fn":"pickLocation","args":[":",["emoji 👍🏽 mixa..b","trailing.","abc"],"日本語のテキスト"],"ok":"trailing."}
+{"fn":"pickLocation","args":["{name} has {count} itemstrailing.",[],"emoji 👍🏽 mixns:key.path"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ns:key.path",["😀src/a/b.ts","abc","line1\nline2emoji 👍🏽 mix"]],"ok":"abc"}
+{"fn":"pickLocation","args":["ns:key.path",["😀","tab\tseparated"],"ey"],"ok":"tab\tseparated"}
+{"fn":"pickLocation","args":["a",["line1\nline2"],"hello"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["hello world{name} has {count} items",[],"  padded  "],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["😀"],"./x/**/*.json"],"ok":"😀"}
+{"fn":"pickLocation","args":["  padded  ",[],"﻿bom"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["{name} has {count} items",["a:b:c","﻿bom","HELLO"],"ünïcödé"],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["e2",["é"],"line1\nline2"],"ok":"é"}
+{"fn":"pickLocation","args":["key_name-1",[".leadingİstanbul","日本語のテキスト"],"Y_NAME-"],"ok":"日本語のテキスト"}
+{"fn":"pickLocation","args":[":",[],"./x/**/*.json"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":[" 👍🏽 ",["a:b:ca","😀","ünïcödé"],"emoji 👍🏽 mix"],"ok":"😀"}
+{"fn":"pickLocation","args":["A",["trailing."],"ab"],"ok":"trailing."}
+{"fn":"pickLocation","args":["a😀b😀c",["a.b.c","é","./x/**/*.json"],"a😀b😀ca😀b😀c"],"ok":"é"}
+{"fn":"pickLocation","args":["a:b:c",["a😀b😀cHELLO"],"a:b:"],"ok":"a😀b😀cHELLO"}
+{"fn":"pickLocation","args":[":",["ünïcödé","hello"],"ns:key.path"],"ok":"hello"}
+{"fn":"pickLocation","args":["ünïcödé",["./x/**/*.json","  padded  "],"Hello World"],"ok":"  padded  "}
+{"fn":"pickLocation","args":["é",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["tab\tseparated",[],"a"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["abc",[],"Hello World"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["Hello Worldab",["a:b:c"],{"$undefined":true}],"ok":"a:b:c"}
+{"fn":"pickLocation","args":["é",["ns:key.path","İstanbul","é"],"ns:key.path"],"ok":"é"}
+{"fn":"pickLocation","args":["ns:key.path",["hello world","  padded  ","src/a/b.ts"],{"$undefined":true}],"ok":"  padded  "}
+{"fn":"pickLocation","args":["trailing.",[":","Hello World"]],"ok":"Hello World"}
+{"fn":"pickLocation","args":["a:b:c",["😀","trailing.","tab\tseparatedline1\nline2"],"﻿bom"],"ok":"trailing."}
+{"fn":"pickLocation","args":["hello",[],"hello world"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["c",[".leading","line1\nline2","ab"],"a😀b😀c"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["line1\nline2",[],"LINE1\nLI"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["./x/**/*.json",[],"**/*.j"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["  padded  ns:key.path",["Hello World","İstanbul"],":"],"ok":"İstanbul"}
+{"fn":"pickLocation","args":["straßeline1\nline2",[],"a😀b😀c{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["😀",["  padded  ","Hello Worldstraße"],"😀"],"ok":"Hello Worldstraße"}
+{"fn":"pickLocation","args":["a",["a:b:cstraße","trailing.","ab"],"emoji 👍🏽 mix"],"ok":"trailing."}
+{"fn":"pickLocation","args":["line1\nline2",["İstanbul",".leading"],{"$undefined":true}],"ok":".leading"}
+{"fn":"pickLocation","args":["key_name-1",[],"straße"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["é",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ns:key.path",["ΣΊΣΥΦΟΣ","a😀b😀cline1\nline2","hello world"],"hello world"],"ok":"a😀b😀cline1\nline2"}
+{"fn":"pickLocation","args":["emoji 👍🏽 mix",["a😀b😀c"],"trailing."],"ok":"a😀b😀c"}
+{"fn":"pickLocation","args":["hello",["﻿bom","﻿bom","line1\nline2"],"trailing.hello world"],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["a",["﻿bom"]],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["a😀b😀c",[],"a:b:c"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["  padded  ",["a:b:c"],":"],"ok":"a:b:c"}
+{"fn":"pickLocation","args":["LL",[],"HELLO"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a:b:cabc",[],"c"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["straße",[],"key_name-1"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["HELLO",[],{"$undefined":true}],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["key_name-1",["﻿bom"]],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["",[":","ünïcödé"],"a:b:c"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["hello world",[],"tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["emoji 👍🏽 mix",[".leading:"],"i 👍🏽 mix"],"ok":".leading:"}
+{"fn":"pickLocation","args":["ab",["ünïcödéa.b.c"],"key_name-1ünïcödé"],"ok":"ünïcödéa.b.c"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["a","hello world","ns:key.patha..b"],"ab﻿bom"],"ok":"hello world"}
+{"fn":"pickLocation","args":["a😀b😀c",["ünïcödé","a😀b😀c","line1\nline2"],"line1\nline2"],"ok":"a😀b😀c"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["HELLO"],"ab"],"ok":"HELLO"}
+{"fn":"pickLocation","args":[".leading",[":ΣΊΣΥΦΟΣ"],"a"],"ok":":ΣΊΣΥΦΟΣ"}
+{"fn":"pickLocation","args":["日本語のテキスト",["ünïcödé","  padded  ","trailing."],"a.b.csrc/a/b.ts"],"ok":"  padded  "}
+{"fn":"pickLocation","args":["abc",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ns:key.path.leading",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["ns:key.path",["a:b:c"]],"ok":"a:b:c"}
+{"fn":"pickLocation","args":["./x/**/*.json",[],"hello"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["İstanbul",["é","key_name-1"],":"],"ok":"key_name-1"}
+{"fn":"pickLocation","args":["a.b.c{name} has {count} items",[":","hello world"],":"],"ok":"hello world"}
+{"fn":"pickLocation","args":["abctrailing.",["😀","tab\tseparated"],"hello"],"ok":"tab\tseparated"}
+{"fn":"pickLocation","args":["{name} has {count} items",[]],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["é",[],"{name} has {count} items"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["日本語のテキスト",["line1\nline2","Hello World"],"a.b.c"],"ok":"Hello World"}
+{"fn":"pickLocation","args":["キ",["ésrc/a/b.ts"],"日本語のテキスト"],"ok":"ésrc/a/b.ts"}
+{"fn":"pickLocation","args":["key_name-1",["a:b:c","src/a/b.ts","ünïcödé"]],"ok":"src/a/b.ts"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["src/a/b.ts","ünïcödé"],"a.b.c"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["straße",["hello world","ünïcödé","a"],"a..b"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["key_name-1",["a😀b😀c","ΣΊΣΥΦΟΣ"]],"ok":"ΣΊΣΥΦΟΣ"}
+{"fn":"pickLocation","args":["  padded  ",["ab"],"HELLO"],"ok":"ab"}
+{"fn":"pickLocation","args":["é",["﻿bom"],"﻿bom"],"ok":"﻿bom"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["{name} has {count} items","  padded  "],"hello world"],"ok":"  padded  "}
+{"fn":"pickLocation","args":["é",[],"hello world"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2",["emoji 👍🏽 mixé"],"a.b.c"],"ok":"emoji 👍🏽 mixé"}
+{"fn":"pickLocation","args":["src/a/b.ts",["é","a😀b😀c","emoji 👍🏽 mix"],"key_name-1"],"ok":"a😀b😀c"}
+{"fn":"pickLocation","args":["﻿bom",["helloa:b:c","ünïcödé"],"HELLOHELLO"],"ok":"ünïcödé"}
+{"fn":"pickLocation","args":["i",["tab\tseparated"],"line1\nline2"],"ok":"tab\tseparated"}
+{"fn":"pickLocation","args":["日本語のテキスト",["İstanbul"],"trailing../x/**/*.json"],"ok":"İstanbul"}
+{"fn":"pickLocation","args":["abckey_name-1",["emoji 👍🏽 mix","line1\nline2","line1\nline2"],"ME-"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["hello world",[],"line1\nline2"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["tab\tseparated./x/**/*.json",["😀","﻿boma😀b😀c","é"],"se"],"ok":"﻿boma😀b😀c"}
+{"fn":"pickLocation","args":["straße",["ünïcödéİstanbul"],"./x/**/*.json"],"ok":"ünïcödéİstanbul"}
+{"fn":"pickLocation","args":["a😀b😀c",["İstanbulab","emoji 👍🏽 mix","  padded  ./x/**/*.json"],"line1\nline2src/a/b.ts"],"ok":"emoji 👍🏽 mix"}
+{"fn":"pickLocation","args":["hello",[],"{name} has {count} itemsé"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["line1\nline2",["key_name-1",":","ns:key.pathns:key.path"],"abc"],"ok":":"}
+{"fn":"pickLocation","args":["a:b:c",["./x/**/*.json日本語のテキスト"]],"ok":"./x/**/*.json日本語のテキスト"}
+{"fn":"pickLocation","args":["emoji 👍🏽 mix",["ab","a..b"],"straße"],"ok":"a..b"}
+{"fn":"pickLocation","args":["emoji 👍🏽 mix",[],"é"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["a",["tab\tseparated","line1\nline2"],"a"],"ok":"line1\nline2"}
+{"fn":"pickLocation","args":["héllo wörld",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["👍🏽 thumbs",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["日本語",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["é",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["İstanbul",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["straße",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["ılık ırmak",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["👨‍👩‍👧 family",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["a b",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["ΣΊΣΥΦΟΣ",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["a😀b",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["﻿bom",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["a²b x½ y①",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["aⅠb Ⅻ",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["a𐐀b 𝐀bc",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["कि ٣٤",["HELLO","a..b"],"tab\tseparated"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",[],"tab\tseparated"],"ok":{"$undefined":true}}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["b","a","B","é","10","9","a"],"tab\tseparated"],"ok":"10"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],{"$undefined":true}],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"héllo wörld"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"👍🏽 thumbs"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"日本語"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],""],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"é"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"İstanbul"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"straße"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"ılık ırmak"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"👨‍👩‍👧 family"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"a b"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"ΣΊΣΥΦΟΣ"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"a😀b"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"﻿bom"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"a²b x½ y①"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"aⅠb Ⅻ"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"a𐐀b 𝐀bc"],"ok":"a..b"}
+{"fn":"pickLocation","args":["  padded  ./x/**/*.json",["HELLO","a..b"],"कि ٣٤"],"ok":"a..b"}
+{"fn":"connectClient","args":["éΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["İstanbul","l"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leading"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  a..b",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello﻿bom","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["key_name-1.leading","1.lead"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["HELLO","a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["LO WO","hello world"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["{name} has {count} items","count} "],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated","hello world"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["O ","hello world"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello world","o "],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ","hello world"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ",".leading"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["{name} has {count} items","./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße.leading","src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated","日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["",""],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ","{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.ts﻿bom","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated{name} has {count} items","emoji 👍🏽 mixa😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["emoji 👍🏽 mix","emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ab"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","a😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["{name} has {count} items",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["A..","a..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  ","HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["﻿bom","﻿b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße",""],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a/","src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.patha.b.c","a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leading","a..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a:b:c","日本語のテキスト﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","Hello Worldünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["HELLO",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["line1\nline2line1\nline2","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[""],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト","{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.ts","RC/A/B"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a:b:c","key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["om","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","B"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leadingΣΊΣΥΦΟΣ","aa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World","HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["é  padded  ",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a.b.c","a..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.ts",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","straßea..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["","tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated","ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["emoji 👍🏽 mix","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ab",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["😀","ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["/*","./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["TAN","emoji 👍🏽 mixİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße","raße"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト","éemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["","trailing."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","😀"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["HELLO","O"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.tsİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a..b",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト","Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing..leading",".leading"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ab","./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated","./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["😀"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World","He"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.","ünïcödé﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  {name} has {count} items",""],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["İstanbul",":"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.path","Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparated{name} has {count} items","日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["T","straße"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["﻿bom","trailing."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["HELLO","HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","trailing."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ï","ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["﻿bom","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leadinghello world",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  ",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["tab\tseparatedhello",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","B"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["","a..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a.b.ca😀b😀c",".c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","a:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["😀",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hellokey_name-1",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.ts","tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.日本語のテキスト",":key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.pathİstanbul","a.leading"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a.b.c{name} has {count} items","src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["raß","straße"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["src/a/b.tstab\tseparated","helloline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["﻿bom","﻿"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["straße","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.","tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World",":"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","hello worldHello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.pathkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["B😀C","a😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["İstanbul",".leadingns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["étab\tseparated","😀"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキストab",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["é","😀"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello worldtab\tseparated",""],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["İstanbul","ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ab","ab"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["line1\nline2",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["İstanbul",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leading","L"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":","./x/**/*.jsonİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leading","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["日本語のテキスト","ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣemoji 👍🏽 mix","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Ο","ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello World","RLD"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["unt} ","{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["","abc"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Hello Worldab"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ","ΣΥΦ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ns:key.path","p"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ😀","HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["emoji 👍🏽 mixa.b.c","straße"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ΣΊΣΥΦΟΣ",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["line1\nline2","./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":",":"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a.b.ctab\tseparated","ATED"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["line1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a😀b😀c","straße:"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello world","😀"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","a..b"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  ünïcödé","é"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[":",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.","ng."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.","a..ba.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["Ί","a.b.cΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["","a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["key_name-1","hello"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["trailing.","a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a..b","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","a"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ab.leading","trailing."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":[".leading","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["  padded  ","ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello","ell"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["./x/**/*.json","src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["{name} has {count} itemskey_name-1",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a","﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["",{"$undefined":true}],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["abc","trailing."],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a..b","{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ount","{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["ünïcödé","öd"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["hello worldhello world","lo wor"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["a..b","emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"connectClient","args":["é","tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ns:key.path{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["é"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[""],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:ctrailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.json.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["{name} has {count} itemsstraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["helloa"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["line1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a.b.cstraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ab😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abc"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..b﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello world"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["HELLOHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßekey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ab"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.tshello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödéİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bomkey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leadingé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["helloabc"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["日本語のテキストa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["line1\nline2:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀chello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["emoji 👍🏽 mix{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["aHello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.tstab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hellokey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣtab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ns:key.patha😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:chello world"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["aHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.jsontab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀HELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparatedΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1ns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bomsrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.jsona😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  a"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["Hello Worlda..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣ😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leading./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.tshello world"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßehello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["éa:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  straße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["日本語のテキストstraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßeline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hellotab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leadinghello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀cemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..ba.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..b{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":é"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["line1\nline2a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hellosrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leadingHello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["Hello Worldstraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["Hello Worldtrailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparatedtab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abc:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbultrailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello worldline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straße日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödéHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["HELLO./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.ts﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  emoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leading😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":trailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.Hello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["日本語のテキストsrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ab:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  a.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  ./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣa..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödétab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.a"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödé😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded  a..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["helloab"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbulHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["key_name-1ab"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ékey_name-1"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßeemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßea.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a.b.c{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.ab"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀hello world"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["emoji 👍🏽 mixns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödéHello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.src/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.jsontrailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello world{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀ctab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hellostraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["{name} has {count} itemsline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello world:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödéünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:cabc"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.ts  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.ts😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.line1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["Hello Worldline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..bİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ünïcödésrc/a/b.ts"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparateda"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:cns:key.path"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.ts日本語のテキスト"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["{name} has {count} items  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["  padded    padded  "],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ns:key.path:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bomHELLO"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbul.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbulİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":straße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣ./x/**/*.json"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["aba:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparateda:b:c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["éa😀b😀c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.jsona..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bom.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..bline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leadingemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["İstanbulemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣ﻿bom"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["straßeHello World"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["HELLOemoji 👍🏽 mix"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:ca..b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀cünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bomline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ns:key.pathİstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[".leadinga.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello worldΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a.b.ctab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a:b:c😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a..b.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["trailing.hello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparateda.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":[":İstanbul"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["😀tab\tseparated"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a.b.cé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abcünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["﻿bomtrailing."],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["hello world  padded  "],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.tsünïcödé"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀c.leading"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b😀cline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abc{name} has {count} items"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ΣΊΣΥΦΟΣstraße"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["tab\tseparated😀"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abhello"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["./x/**/*.jsona.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["emoji 👍🏽 mixline1\nline2"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["abΣΊΣΥΦΟΣ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["src/a/b.tsa.b.c"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["héllo wörld"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["👍🏽 thumbs"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["日本語"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["ılık ırmak"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["👨‍👩‍👧 family"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a😀b"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a²b x½ y①"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["aⅠb Ⅻ"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["a𐐀b 𝐀bc"],"error":"exes[client] is not iterable"}
+{"fn":"disconnectClient","args":["कि ٣٤"],"error":"exes[client] is not iterable"}
+{"fn":"pickLocation","args":["MULLVAD",["se","de"],"se"],"ok":"de"}
+{"fn":"pickLocation","args":["MULLVAD",[]],"ok":"fi"}
+{"fn":"pickLocation","args":["WINDSCRIBE",[]],"ok":{"$undefined":true}}
+{"fn":"connectClient","args":["MULLVAD","se"],"ok":{"ok":false,"message":"Mullvad is not installed."}}
+{"fn":"installed","args":["MULLVAD"],"ok":false}
+{"fn":"disconnectClient","args":["WINDSCRIBE"],"ok":{"ok":true,"message":"Windscribe is not installed; nothing to disconnect."}}
+{"fn":"installed","args":["WINDSCRIBE"],"ok":false}

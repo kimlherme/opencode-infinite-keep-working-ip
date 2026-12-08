@@ -1,0 +1,48 @@
+# Runs the Rust tests and the TypeScript typecheck for opencode-app on merge requests only, and only when
+# the MR touches the app or this file. No second run on main after the merge: the Free plan has 400
+# compute minutes a month and the MR pipeline already tested the change.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - opencode-app/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+stages:
+  - test
+
+"cargo test":
+  stage: test
+  image: rust:1.100-bookworm
+  variables:
+    # GitLab only caches paths inside the project dir; the image's /usr/local/cargo was never saved.
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+    CARGO_TARGET_DIR: $CI_PROJECT_DIR/target
+    CARGO_TERM_COLOR: always
+  cache:
+    # One cache for every branch: a new MR branch starts warm instead of rebuilding from scratch.
+    key: cargo
+    paths:
+      - .cargo-home/registry/index
+      - .cargo-home/registry/cache
+      - .cargo-home/git/db
+      - target
+  before_script:
+    - cd opencode-app
+  script:
+    - cargo test -p infinite-core -p infinite-tokens
+
+typecheck:
+  stage: test
+  image: oven/bun:1.4.4
+  cache:
+    key: bun
+    paths:
+      - opencode-app/node_modules
+  before_script:
+    - cd opencode-app
+  script:
+    - bun install --frozen-lockfile
+    # One tsc at a time: three in parallel run the shared runner out of memory (exit 137).
+    - bun turbo typecheck:tsc --concurrency=1

@@ -1,0 +1,535 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "infinite.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "infinite-rs",
+  "exports": [
+    {
+      "name": "getOptions",
+      "file": "infinite.ts",
+      "line": 181,
+      "params": [],
+      "returns": "({\n  auto: boolean\n  country: string\n  custom: string\n  fast: boolean\n  /** How many IPs one Auto-rotate tries before it gives up (1 to 50). */\n  attempts: number\n  /** Optional URL that changes the IP when opened; called before each rotation in Proxy mode. */\n  rotateUrl: string\n  /** Mullvad country codes or Windscribe location names, separated by commas or spaces. Empty means the default. */\n  vpnLocations: string\n  /** SOCKS5 servers as host:port, socks5://host:port or socks5://user:password@host:port. Empty means none. */\n  socks: string\n  /** Modes to fall back to, in order, when the current one cannot get a fresh IP (for example \"TOR,PROXY\"). */\n  chain: string\n  /** Which WARP to use: the Cloudflare app, the tunnel built into OpenCode, or whichever is available. */\n  warpEngine: \"auto\" | \"client\" | \"builtin\"\n  /** Read only: how many exit IPs are currently remembered as used. */\n  burned: number\n})",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "burnedExpired",
+      "file": "infinite.ts",
+      "line": 218,
+      "params": [
+        {
+          "name": "burnedAt",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "now",
+          "ts_type": "unknown",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "clearBurned",
+      "file": "infinite.ts",
+      "line": 245,
+      "params": [],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "parseSocks",
+      "file": "infinite.ts",
+      "line": 280,
+      "params": [
+        {
+          "name": "token",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{ host: string; port: number; user?: string; pass?: string } | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "fetchList",
+      "file": "infinite.ts",
+      "line": 310,
+      "params": [
+        {
+          "name": "url",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; text: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "setOptions",
+      "file": "infinite.ts",
+      "line": 320,
+      "params": [
+        {
+          "name": "next",
+          "ts_type": "({\n  auto: boolean\n  country: string\n  custom: string\n  fast: boolean\n  /** How many IPs one Auto-rotate tries before it gives up (1 to 50). */\n  attempts: number\n  /** Optional URL that changes the IP when opened; called before each rotation in Proxy mode. */\n  rotateUrl: string\n  /** Mullvad country codes or Windscribe location names, separated by commas or spaces. Empty means the default. */\n  vpnLocations: string\n  /** SOCKS5 servers as host:port, socks5://host:port or socks5://user:password@host:port. Empty means none. */\n  socks: string\n  /** Modes to fall back to, in order, when the current one cannot get a fresh IP (for example \"TOR,PROXY\"). */\n  chain: string\n  /** Which WARP to use: the Cloudflare app, the tunnel built into OpenCode, or whichever is available. */\n  warpEngine: \"auto\" | \"client\" | \"builtin\"\n  /** Read only: how many exit IPs are currently remembered as used. */\n  burned: number\n})",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "getMode",
+      "file": "infinite.ts",
+      "line": 336,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "setMode",
+      "file": "infinite.ts",
+      "line": 338,
+      "params": [
+        {
+          "name": "next",
+          "ts_type": "(\"WARP\" | \"TOR\" | \"PROXY\" | \"SOCKS\" | \"ROUTE64\" | \"MULLVAD\" | \"WINDSCRIBE\" | \"NONE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "proxyEnv",
+      "file": "infinite.ts",
+      "line": 448,
+      "params": [],
+      "returns": "Record<string, string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "serviceEnv",
+      "file": "infinite.ts",
+      "line": 475,
+      "params": [],
+      "returns": "Record<string, string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "archiveAuth",
+      "file": "infinite.ts",
+      "line": 664,
+      "params": [],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "restoreSession",
+      "file": "infinite.ts",
+      "line": 681,
+      "params": [],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "prepareMode",
+      "file": "infinite.ts",
+      "line": 1033,
+      "params": [],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rotate",
+      "file": "infinite.ts",
+      "line": 1134,
+      "params": [
+        {
+          "name": "m",
+          "ts_type": "(\"WARP\" | \"TOR\" | \"PROXY\" | \"SOCKS\" | \"ROUTE64\" | \"MULLVAD\" | \"WINDSCRIBE\" | \"NONE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "applyMode",
+      "file": "infinite.ts",
+      "line": 1146,
+      "params": [
+        {
+          "name": "next",
+          "ts_type": "(\"WARP\" | \"TOR\" | \"PROXY\" | \"SOCKS\" | \"ROUTE64\" | \"MULLVAD\" | \"WINDSCRIBE\" | \"NONE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "leaveMode",
+      "file": "infinite.ts",
+      "line": 1174,
+      "params": [
+        {
+          "name": "previous",
+          "ts_type": "(\"WARP\" | \"TOR\" | \"PROXY\" | \"SOCKS\" | \"ROUTE64\" | \"MULLVAD\" | \"WINDSCRIBE\" | \"NONE\")",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "next",
+          "ts_type": "(\"WARP\" | \"TOR\" | \"PROXY\" | \"SOCKS\" | \"ROUTE64\" | \"MULLVAD\" | \"WINDSCRIBE\" | \"NONE\")",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "checkIp",
+      "file": "infinite.ts",
+      "line": 1201,
+      "params": [],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "lock",
+      "file": "infinite.ts",
+      "line": 1251,
+      "params": [
+        {
+          "name": "by",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "forceUnlock",
+      "file": "infinite.ts",
+      "line": 1273,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "lockHolder",
+      "file": "infinite.ts",
+      "line": 1284,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rotateOnly",
+      "file": "infinite.ts",
+      "line": 1290,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "probeIp",
+      "file": "infinite.ts",
+      "line": 1304,
+      "params": [
+        {
+          "name": "command",
+          "ts_type": "readonly string[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "model",
+          "ts_type": "unknown",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<\"ok\" | \"limit\" | \"failed\" | \"retry\">",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "cleanupProbeSessions",
+      "file": "infinite.ts",
+      "line": 1373,
+      "params": [],
+      "returns": "Promise<number>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "huntIp",
+      "file": "infinite.ts",
+      "line": 1435,
+      "params": [
+        {
+          "name": "command",
+          "ts_type": "readonly string[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "forceProbe",
+          "ts_type": "boolean",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "model",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<{ ok: boolean; message: string; ip?: string }>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "autoStatus",
+      "file": "infinite.ts",
+      "line": 1443,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "done",
+          "ts_type": "boolean",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "limitRetry",
+      "file": "infinite.ts",
+      "line": 1548,
+      "params": [
+        {
+          "name": "block",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "limitSession",
+      "file": "infinite.ts",
+      "line": 1567,
+      "params": [
+        {
+          "name": "block",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "sessionModel",
+      "file": "infinite.ts",
+      "line": 1593,
+      "params": [
+        {
+          "name": "sessionID",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "findTrailingBarrenResumeId",
+      "file": "infinite.ts",
+      "line": 1627,
+      "params": [
+        {
+          "name": "msgs",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string | undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "resumeSession",
+      "file": "infinite.ts",
+      "line": 1727,
+      "params": [
+        {
+          "name": "sessionID",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "decide",
+      "file": "infinite.ts",
+      "line": 1754,
+      "params": [
+        {
+          "name": "state",
+          "ts_type": "{\n  now: number\n  last: number\n  streak: number\n  locked: boolean\n  pending: boolean\n}",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "{ run: boolean; pause?: boolean; retryMs?: number }",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "proxyGate",
+      "file": "infinite.ts",
+      "line": 386,
+      "reason": "takes or returns a function"
+    },
+    {
+      "name": "cleanTrailingRetries",
+      "file": "infinite.ts",
+      "line": 1674,
+      "reason": "checks `instanceof`: class identity does not survive the bridge"
+    },
+    {
+      "name": "startWatch",
+      "file": "infinite.ts",
+      "line": 1770,
+      "reason": "takes or returns a function"
+    }
+  ],
+  "end_state": "bindings"
+}

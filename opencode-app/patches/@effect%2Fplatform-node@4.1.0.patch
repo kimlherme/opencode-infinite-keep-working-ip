@@ -1,0 +1,27 @@
+diff --git a/dist/internal/http.js b/dist/internal/http.js
+index 07202e2..e93967d 100644
+--- a/dist/internal/http.js
++++ b/dist/internal/http.js
+@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
+ // Importing node:http as ESM evaluates its lazy WebSocket exports, which loads
+ // undici. Load the CommonJS modules instead. `__filename` covers bundlers that
+ // emit CommonJS, where `import.meta.url` is undefined.
+-const require = /*#__PURE__*/createRequire(typeof __filename === "string" ? __filename : import.meta.url);
++const require = /*#__PURE__*/createRequire(typeof import.meta.url === "string" ? import.meta.url : __filename);
+ export const http = /*#__PURE__*/require("node:http");
+ export const https = /*#__PURE__*/require("node:https");
+ //# sourceMappingURL=http.js.map
+\ No newline at end of file
+diff --git a/src/internal/http.ts b/src/internal/http.ts
+index 145c6dc..1e36fcd 100644
+--- a/src/internal/http.ts
++++ b/src/internal/http.ts
+@@ -5,7 +5,7 @@ import { createRequire } from "node:module"
+ // Importing node:http as ESM evaluates its lazy WebSocket exports, which loads
+ // undici. Load the CommonJS modules instead. `__filename` covers bundlers that
+ // emit CommonJS, where `import.meta.url` is undefined.
+-const require = createRequire(typeof __filename === "string" ? __filename : import.meta.url)
++const require = createRequire(typeof import.meta.url === "string" ? import.meta.url : __filename)
+ 
+ export const http: typeof Http = require("node:http")
+ export const https: typeof Https = require("node:https")

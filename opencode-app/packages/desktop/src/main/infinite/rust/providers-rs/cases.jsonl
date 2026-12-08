@@ -1,0 +1,2 @@
+{"fn":"ensureProviders","args":[],"error":"ENOENT: no such file or directory, open 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\rust-anything-app-unit-17440-0\\resources\\provider-profile.json'"}
+{"fn":"providerStatus","args":[],"ok":{"deepai":false,"deepaiKey":false,"omniroute":false,"omnirouteKey":false,"omnirouteUrl":""}}

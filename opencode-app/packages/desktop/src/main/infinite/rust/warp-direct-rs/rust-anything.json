@@ -1,0 +1,164 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "warp-direct.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "warp-direct-rs",
+  "exports": [
+    {
+      "name": "tunnelPath",
+      "file": "warp-direct.ts",
+      "line": 39,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "available",
+      "file": "warp-direct.ts",
+      "line": 57,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "portOf",
+      "file": "warp-direct.ts",
+      "line": 59,
+      "params": [
+        {
+          "name": "value",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "register",
+      "file": "warp-direct.ts",
+      "line": 67,
+      "params": [],
+      "returns": "Promise<Profile>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "config",
+      "file": "warp-direct.ts",
+      "line": 119,
+      "params": [
+        {
+          "name": "profile",
+          "ts_type": "Profile",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "port",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "forget",
+      "file": "warp-direct.ts",
+      "line": 152,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "profile",
+      "file": "warp-direct.ts",
+      "line": 157,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "stop",
+      "file": "warp-direct.ts",
+      "line": 168,
+      "params": [],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "start",
+      "file": "warp-direct.ts",
+      "line": 217,
+      "params": [
+        {
+          "name": "port",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "Promise<Profile>",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rotate",
+      "file": "warp-direct.ts",
+      "line": 293,
+      "params": [
+        {
+          "name": "port",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown",
+      "is_async": true,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "waitReady",
+      "file": "warp-direct.ts",
+      "line": 279,
+      "reason": "takes or returns a function"
+    }
+  ],
+  "end_state": "bindings"
+}

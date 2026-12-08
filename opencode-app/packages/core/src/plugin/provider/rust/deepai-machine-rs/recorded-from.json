@@ -1,0 +1,19 @@
+{
+  "unit": "deepai-machine.ts",
+  "files": 1,
+  "fingerprint": "45a372e3342fc052",
+  "cases": 2,
+  "cases_hash": "7f23587f7fb7efde",
+  "coverage": {
+    "lines": 59,
+    "reached": 33,
+    "files": [
+      {
+        "file": "deepai-machine.ts",
+        "lines": 59,
+        "reached": 33,
+        "missed": "17-19, 22-24, 27-29, 32-34, 37-39, 45-55"
+      }
+    ]
+  }
+}

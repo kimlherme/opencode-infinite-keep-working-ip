@@ -1,0 +1,671 @@
+{"fn":"installed","args":["a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.jsona..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿bom😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[""],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["src/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mix  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣa"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2İstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straßeé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["helloa.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[":"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbultab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello Worldhello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ünïcödéünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello worlda"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.cé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbulline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abc./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éa.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2src/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿bomΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキスト./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.jsonstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["😀a"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a..bHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello worldΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.pathkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a:b:cİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mixünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀c日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  line1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.cemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  ünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["src/a/b.tsHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing.src/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éa..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leadingΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["😀Hello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello Worlda.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2emoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキストΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[":tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abchello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello World:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキストabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["helloab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello worldns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2a"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a:b:cé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.ckey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["aba..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} itemssrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[":ab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mix﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.ctrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mix😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["tab\tseparated:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbulİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキストünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["key_name-1a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leadingHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["é﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.cİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing.a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["src/a/b.tsabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿bomab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello world./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  :"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straße.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abcHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["src/a/b.tstab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["aba😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿boma.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straßeline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leadingline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLOa"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["😀hello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abc:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} itemsa😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello Worlda"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.csrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello worldkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLOstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["😀a😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["hello worlda..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.ca😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} items.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straßeHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leading{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ünïcödé😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀cİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing.{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.json.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["line1\nline2{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.jsona.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["helloa😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΊΣΥΦΟΣ日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキスト.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a.b.chello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀c😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["tab\tseparated.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello WorldHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLO:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mixline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["aé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing..leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.path日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLOsrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["trailing.hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a..bHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.json日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["src/a/b.tshello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀cline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbula:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀csrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["﻿bomemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a:b:cHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLO日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.patha.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.jsonemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["HELLOa.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.pathsrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbul😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語のテキストab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["helloİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} itemshello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello World  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["./x/**/*.jsonkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a..bünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b😀c  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a..bΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["emoji 👍🏽 mixHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["straßesrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["éΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.path{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[":😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello Worldhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} itemsab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ünïcödéline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abc.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Hello Worldsrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[":é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["abcemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["tab\tseparated./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  ./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":[".leadingabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ns:key.pathstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["İstanbul日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["  padded  trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["{name} has {count} items  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["héllo wörld"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["👍🏽 thumbs"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["日本語"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ılık ırmak"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["👨‍👩‍👧 family"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a😀b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a²b x½ y①"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["aⅠb Ⅻ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a𐐀b 𝐀bc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["कि ٣٤"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["Iı İi"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["K K k"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ſ s S"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["x‍y 👨‍👩‍👧"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["a b c　d"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["١٢٣ ٤٥"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["𝟘𝟙 ²³"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["snake_case foo-bar o'neil"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ǅungla Ǆ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["one\r\ntwo threefour"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["café café"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"installed","args":["ΣΑΣ σας ς"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:c﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLOabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemsHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["İstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["😀a😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["﻿bomsrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparated日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello world日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLO😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[""],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["emoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLO{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀cİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[":"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.cab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ns:key.pathkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["İstanbulsrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worldline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["éİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ns:key.pathtrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abcé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..b.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["éns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leadingİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.tskey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["aba😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.cstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello worlda:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..bHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leading  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLOkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..btrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1a:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparatedabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.tsemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worlda"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..ba.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ns:key.patha..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparatedé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキストİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["😀.leading"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemshello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣ😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["atab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:cünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  Hello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leading😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemstrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:cé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello WorldΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hellostraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..bİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello worldhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straßehello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["😀a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.ca..b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:ckey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemsabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.c:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["emoji 👍🏽 mixHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leadingemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLOHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ésrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキストa.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straße{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキスト﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abcİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello world﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLOhello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ns:key.path  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello worldİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.ctab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödéhello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["😀hello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀c﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} items./x/**/*.json"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worldemoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hellotrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2abc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.tsa.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ab{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straßea😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣtab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣhello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödéHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..bns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.ts  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a..bΣΊΣΥΦΟΣ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abca"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worldkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.cünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.ab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキストabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello WorldHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abca😀b😀c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello world  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1HELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2a:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straßeab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödé  padded  "],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["aba:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["straße日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["HELLOünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀chello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.key_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  line1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[":﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1abc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["éstraße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1trailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödéhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödé{name} has {count} items"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hello worldünïcödé"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[":straße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[":emoji 👍🏽 mix"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparated:"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  :"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abchello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["İstanbul日本語のテキスト"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemssrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["./x/**/*.jsonhello world"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello World😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語のテキストtab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["hellohello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀cHello World"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a:b:cİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["helloİstanbul"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leadingline1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.tsa"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["src/a/b.tsHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ünïcödéab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worlda:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparated😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[".leadingHELLO"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["key_name-1a.b.c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["line1\nline2ns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.src/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["helloa:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abcab"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["﻿bomkey_name-1"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["trailing.é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["tab\tseparated﻿bom"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b😀ctrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["asrc/a/b.ts"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΊΣΥΦΟΣns:key.path"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Hello Worldhello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a.b.cabc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  tab\tseparated"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemshello"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["abtrailing."],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["{name} has {count} itemsa:b:c"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":[":line1\nline2"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  é"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["  padded  straße"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["é😀"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["héllo wörld"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["👍🏽 thumbs"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["日本語"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ılık ırmak"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["👨‍👩‍👧 family"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a😀b"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a²b x½ y①"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["aⅠb Ⅻ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a𐐀b 𝐀bc"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["कि ٣٤"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["Iı İi"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["K K k"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ſ s S"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["x‍y 👨‍👩‍👧"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["a b c　d"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["١٢٣ ٤٥"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["𝟘𝟙 ²³"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["snake_case foo-bar o'neil"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ǅungla Ǆ"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["one\r\ntwo threefour"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["café café"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"plan","args":["ΣΑΣ σας ς"],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbul",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["./x/**/*.json",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["trailing.",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["日本語のテキスト",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.ts",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["{name} has {count} items",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["  padded  abc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hello",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["﻿bom",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbul",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbulab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a.b.c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["key_name-1",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ΣΊΣΥΦΟΣ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.tskey_name-1",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLO",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[".leading",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["tab\tseparated",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["日本語のテキスト",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a..ba.b.c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["./x/**/*.json",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["abc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a..bemoji 👍🏽 mix",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ünïcödé",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["key_name-1",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello world",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["helloa.b.c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ünïcödétab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["é",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a😀b😀c.leading",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["line1\nline2line1\nline2",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLO",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["Hello World",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ab",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello./x/**/*.json",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["aΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hellons:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["emoji 👍🏽 mixhello world",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["﻿bomHello World",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a..b{name} has {count} items",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["emoji 👍🏽 mixa.b.c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["straßea😀b😀c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["emoji 👍🏽 mix",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a😀b😀c{name} has {count} items",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["😀ab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["Hello World",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["{name} has {count} items",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  src/a/b.ts",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a😀b😀c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["straße",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["😀",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ΣΊΣΥΦΟΣab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["é.leading",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a😀b😀c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["emoji 👍🏽 mix",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ns:key.path",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["😀",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a.b.c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["line1\nline2a.b.c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["﻿bomé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["﻿bom",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["abc",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["./x/**/*.jsonline1\nline2",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["日本語のテキストsrc/a/b.ts",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a😀b😀c.leading",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a:b:c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["line1\nline2",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ΣΊΣΥΦΟΣ😀",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ns:key.path日本語のテキスト",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["tab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["key_name-1a:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["line1\nline2",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["helloline1\nline2",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbula😀b😀c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a..b",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["straße",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["src/a/b.tsΣΊΣΥΦΟΣ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["straßesrc/a/b.ts",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.ts",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["src/a/b.tsünïcödé",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ünïcödé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["trailing.a:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[":{name} has {count} items",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello world",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hellohello world",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["é",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["日本語のテキスト.leading",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["line1\nline2hello",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello worldé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a..b",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLOİstanbul",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["straßestraße",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  a",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["{name} has {count} itemsΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["trailing.",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["trailing.straße",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["😀:",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["{name} has {count} itemsstraße",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  a:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["﻿bom{name} has {count} items",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["😀日本語のテキスト",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["line1\nline2:",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["Hello WorldΣΊΣΥΦΟΣ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ns:key.pathhello world",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":ab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hello worldtab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbulhello world",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLO  padded  ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a.b.cab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ΣΊΣΥΦΟΣünïcödé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["line1\nline2ΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["trailing.tab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["atab\tseparated",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a:b:cΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["😀Hello World",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[".leading",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["é.leading",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["😀a",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":abc",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ns:key.path😀",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["İstanbula:b:c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["./x/**/*.jsonİstanbul",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a😀b😀cünïcödé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.tsa:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ΣΊΣΥΦΟΣHello World",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ΣΊΣΥΦΟΣa😀b😀c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ns:key.pathline1\nline2",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["abΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["./x/**/*.jsona..b",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello world./x/**/*.json",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["aba😀b😀c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hello world{name} has {count} items",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hello worldns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a😀b😀cns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["aabc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["é😀",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLOa😀b😀c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["straßea😀b😀c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.tstab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["trailing.﻿bom",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a..bsrc/a/b.ts",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["abctab\tseparated",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["helloΣΊΣΥΦΟΣ",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a:b:c{name} has {count} items",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLO:",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["{name} has {count} items😀",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["İstanbul  padded  ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["aa:b:c",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hellotrailing.",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hello world:",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["helloİstanbul",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["emoji 👍🏽 mix./x/**/*.json",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hellotrailing.",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.tsa..b",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":tab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["  padded  ΣΊΣΥΦΟΣ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a.b.cline1\nline2",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[".leadingab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[":ns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a.b.ctab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["a😀b😀ca.b.c",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["./x/**/*.jsonns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ünïcödéns:key.path",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[".leadingİstanbul",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":[":trailing.",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["emoji 👍🏽 mixa",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["hellohello world",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ns:key.pathünïcödé",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["key_name-1a..b",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["ünïcödéns:key.path",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["HELLOé",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ababc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["hello worldab",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["::",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["key_name-1{name} has {count} items",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a.b.cstraße",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":[".leadingtab\tseparated",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["src/a/b.ts﻿bom",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["abcline1\nline2",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ΣΊΣΥΦΟΣabc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a:b:c  padded  ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["  padded  line1\nline2",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ns:key.path./x/**/*.json",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["aba",true],"error":"Cannot read properties of undefined (reading 'exe')"}
+{"fn":"install","args":["abünïcödé",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["key_name-1line1\nline2",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ns:key.path  padded  ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["héllo wörld",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["👍🏽 thumbs",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["日本語",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ılık ırmak",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["👨‍👩‍👧 family",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a b",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a😀b",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a²b x½ y①",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["aⅠb Ⅻ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a𐐀b 𝐀bc",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["कि ٣٤",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["Iı İi",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["K K k",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ſ s S",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["x‍y 👨‍👩‍👧",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["a b c　d",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["١٢٣ ٤٥",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["𝟘𝟙 ²³",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["snake_case foo-bar o'neil",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ǅungla Ǆ",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["one\r\ntwo threefour",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["café café",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["ΣΑΣ σας ς",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["WARP",false],"ok":{"ok":false,"message":"Installation needs your confirmation."}}
+{"fn":"install","args":["WIREGUARD","yes"],"ok":{"ok":false,"message":"Installation needs your confirmation."}}

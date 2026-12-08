@@ -1,0 +1,35 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\core\\src\\plugin\\provider",
+  "unit": "deepai-machine.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "deepai-machine-rs",
+  "exports": [
+    {
+      "name": "headers",
+      "file": "deepai-machine.ts",
+      "line": 61,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rotate",
+      "file": "deepai-machine.ts",
+      "line": 70,
+      "params": [],
+      "returns": "unknown",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

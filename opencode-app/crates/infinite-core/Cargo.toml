@@ -1,0 +1,25 @@
+[package]
+name = "infinite-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Shared pure-Rust OpenCode Infinite core engine (used by both Electron N-API bridges and opencode-rune)"
+
+[dependencies]
+base64.workspace = true
+futures = "0.3"
+getrandom = "0.3"
+infinite-tokens = { path = "../infinite-tokens" }
+keyring = { version = "3", features = ["windows-native", "apple-native", "async-secret-service", "tokio", "crypto-rust"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "net", "rt", "rt-multi-thread", "sync", "time"] }
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[lints.rust]
+unsafe_code = "forbid"

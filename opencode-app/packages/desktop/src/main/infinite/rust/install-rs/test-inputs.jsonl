@@ -1,0 +1,2 @@
+{"fn":"install","args":["WARP",false]}
+{"fn":"install","args":["WIREGUARD","yes"]}

@@ -1,0 +1,12 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "C:\\Users\\Administrator\\Downloads\\releases\\opencode-infinite-main\\opencode-infinite-main\\opencode-app\\packages\\desktop\\src\\main\\infinite",
+  "unit": "tokens.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "tokens-rs",
+  "exports": [],
+  "classes": [],
+  "js_only": [],
+  "end_state": "bindings"
+}

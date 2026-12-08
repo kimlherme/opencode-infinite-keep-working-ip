@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "app": "opencode",
+  "artifact": "desktop-rune",
+  "channel": "latest",
+  "sequence": 26400,
+  "release": {
+    "version": "2.64.0",
+    "notes_url": "https://gitlab.com/jekooo/opencode-infinite/-/releases/v2.64.0",
+    "rollout_percent": 100,
+    "required": false,
+    "targets": {
+      "windows-x64": {
+        "url": "https://gitlab.com/api/v4/projects/88367491/packages/generic/opencode-infinite/2.64.0/opencode-rune-win-x64.zip",
+        "size": 220817873,
+        "sha256": "f0913b52b997a082b1865c31008c16ee8cf27825c41c6b476cc054e8ba2bf1e5"
+      },
+      "linux-x64": {
+        "url": "https://gitlab.com/api/v4/projects/88367491/packages/generic/opencode-infinite/2.64.0/opencode-rune-linux-x64.tar.gz",
+        "size": 212773753,
+        "sha256": "948b903cca45638d25d3a2eb6270b8405afee3e518171d9caabb9b0bf02e42e2"
+      }
+    }
+  }
+}
