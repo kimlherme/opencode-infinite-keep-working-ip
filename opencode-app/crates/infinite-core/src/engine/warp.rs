@@ -174,9 +174,10 @@ pub(super) async fn warp_direct_stop() {
     })
     .await
     .ok();
-    if warp_stable() {
-        drop_gate_tunnels();
-    }
+    // Every stream the gate routed through this tunnel is dead the moment wireproxy goes down:
+    // close them so the clients reconnect through whatever answers next, instead of hanging on a
+    // socket that will never carry another byte.
+    drop_gate_tunnels();
 }
 
 pub(crate) fn ready_probe(port: u16, timeout_ms: u64) -> bool {
@@ -317,13 +318,12 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
         "type": if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS" } else { "Linux" },
         "warp_enabled": true
     });
-    let stable = warp_stable();
     let send_reg = |ipv4_only: bool| {
         let payload = payload.clone();
         async move {
             let mut builder = reqwest::Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(if stable { 20 } else { 30 }));
+                .timeout(Duration::from_secs(30));
             if ipv4_only {
                 builder = builder.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
             }
@@ -344,38 +344,87 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
         "Could not reach Cloudflare to register WARP. This network may block it: try Psiphon or Lantern."
             .to_string()
     };
-    let resp = match send_reg(false).await {
-        Ok(r) => r,
-        Err(_) if stable => send_reg(true).await.map_err(|_| unreachable())?,
-        Err(_) => return Err(unreachable()),
-    };
-    let status = resp.status();
-    let body: Value = resp.json().await.unwrap_or(Value::Null);
-    let addr = body["config"]["interface"]["addresses"]["v4"]
-        .as_str()
-        .unwrap_or("");
-    let addr6 = body["config"]["interface"]["addresses"]["v6"]
-        .as_str()
-        .unwrap_or("");
-    let pk = body["config"]["peers"][0]["public_key"]
-        .as_str()
-        .unwrap_or("");
-    let ep = body["config"]["peers"][0]["endpoint"]["host"]
-        .as_str()
-        .unwrap_or("");
-    if !status.is_success() || addr.is_empty() || pk.is_empty() || ep.is_empty() {
-        return Err(format!(
-            "Cloudflare refused the WARP registration (HTTP {}).",
-            status.as_u16()
-        ));
+    // A burst of rotations is exactly what Cloudflare rate-limits: 429 (or a 5xx during an
+    // outage) means "not now", not "never". Backing off here is what keeps a refused
+    // registration from becoming a failed rotation and a run of probe sessions in a row.
+    let mut last_err = unreachable();
+    for attempt in 0..3u32 {
+        // The direct attempt first, then IPv4-only: some networks break IPv6 without saying so.
+        let resp = match send_reg(false).await {
+            Ok(r) => r,
+            Err(_) => match send_reg(true).await {
+                Ok(r) => r,
+                Err(_) => {
+                    last_err = unreachable();
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    continue;
+                }
+            },
+        };
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        let addr = body["config"]["interface"]["addresses"]["v4"]
+            .as_str()
+            .unwrap_or("");
+        let addr6 = body["config"]["interface"]["addresses"]["v6"]
+            .as_str()
+            .unwrap_or("");
+        let pk = body["config"]["peers"][0]["public_key"]
+            .as_str()
+            .unwrap_or("");
+        let ep = body["config"]["peers"][0]["endpoint"]["host"]
+            .as_str()
+            .unwrap_or("");
+        if (200..300).contains(&status) && !addr.is_empty() && !pk.is_empty() && !ep.is_empty() {
+            return Ok(serde_json::json!({
+                "privateKey": privkey,
+                "address": addr,
+                "address6": addr6,
+                "peerKey": pk,
+                "endpoint": ep,
+            }));
+        }
+        last_err = if (200..300).contains(&status) {
+            format!("Cloudflare answered the WARP registration without an address (HTTP {status}).")
+        } else if status == 429 {
+            "Cloudflare refused the WARP registration (HTTP 429, rate limited).".to_string()
+        } else {
+            format!("Cloudflare refused the WARP registration (HTTP {status}).")
+        };
+        match registration_retry_delay(status, attempt, retry_after) {
+            Some(d) => tokio::time::sleep(d).await,
+            None => return Err(last_err),
+        }
     }
-    Ok(serde_json::json!({
-        "privateKey": privkey,
-        "address": addr,
-        "address6": addr6,
-        "peerKey": pk,
-        "endpoint": ep,
-    }))
+    Err(last_err)
+}
+
+/// How long to wait before asking Cloudflare for a registration again. `None` means the answer is
+/// final: a 4xx that is not 429, a success with a bad body, or the last attempt.
+fn registration_retry_delay(
+    status: u16,
+    attempt: u32,
+    retry_after: Option<u64>,
+) -> Option<Duration> {
+    if attempt >= 2 {
+        return None;
+    }
+    let base = match status {
+        429 => 3,
+        500..=599 => 1,
+        _ => return None,
+    };
+    // Never wait longer than ten seconds: the person is waiting on the rotation.
+    Some(Duration::from_secs(
+        retry_after.map(|s| s.min(10)).unwrap_or(base * (attempt as u64 + 1)),
+    ))
 }
 
 async fn verify_tunnel_trace(
@@ -637,19 +686,98 @@ pub(super) async fn warp_direct_start(
         };
     }
 
+    // A rotation registers the new device BEFORE the live tunnel is put down: when Cloudflare
+    // refuses the registration (429 during a burst, an outage), the connection the person is
+    // using stays exactly as it was instead of WARP going dark with nothing to fall back to.
+    let prev_profile = read_cached_profile(&state_f);
+    let preferred_ep = prev_profile
+        .as_ref()
+        .and_then(|p| p["endpoint"].as_str())
+        .filter(|s| !s.is_empty() && *s != DEFAULT_WARP_HOST)
+        .map(ToOwned::to_owned)
+        .or_else(remembered_endpoint);
+    let fresh = if force_new {
+        match register_warp_profile().await {
+            Ok(p) => Some(seed_endpoint(p, preferred_ep.as_deref())),
+            Err(e) => {
+                if prev_profile.is_some() {
+                    // Nothing was touched: the tunnel that was up is still up and still answers.
+                    return Err(format!(
+                        "Could not get a new WARP address ({e}). The previous WARP connection is still on."
+                    ));
+                }
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+
     warp_direct_stop().await;
     if force_new {
         let _ = std::fs::remove_file(&state_f);
     }
-    let profile = match read_cached_profile(&state_f) {
-        Some(p) => p,
-        None => {
-            let p = register_warp_profile().await?;
+    let profile = match fresh {
+        Some(p) => {
             write_state_profile(&state_f, &p);
             p
         }
+        None => match prev_profile.clone() {
+            Some(p) => p,
+            None => {
+                let p = match register_warp_profile().await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        if let Ok(mut g) = st().lock() {
+                            g.warp_tunnel = false;
+                        }
+                        return Err(e);
+                    }
+                };
+                write_state_profile(&state_f, &p);
+                p
+            }
+        },
     };
-    try_profile_endpoints(&exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at).await
+    match try_profile_endpoints(&exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at).await
+    {
+        Ok(found) => Ok(found),
+        Err(first_err) => {
+            if super::is_cancelled(cancel_at) || first_err == "Stopped." {
+                return Err("Stopped.".into());
+            }
+            // The address Cloudflare handed out may not answer on this network. One more
+            // registration, then the profile that was working before: an address that answers
+            // beats a failed rotation that also loses the previous connection.
+            if let Ok(backup) = register_warp_profile().await {
+                let backup = seed_endpoint(backup, preferred_ep.as_deref());
+                if let Ok(found) = try_profile_endpoints(
+                    &exe, &conf_f, &log_f, &state_f, port, &backup, None, cancel_at,
+                )
+                .await
+                {
+                    return Ok(found);
+                }
+            }
+            if let Some(prev) = prev_profile
+                && !super::is_cancelled(cancel_at)
+                && let Ok(found) = try_profile_endpoints(
+                    &exe, &conf_f, &log_f, &state_f, port, &prev, Some(3), cancel_at,
+                )
+                .await
+            {
+                write_state_profile(&state_f, &prev);
+                if let Ok(mut g) = st().lock() {
+                    g.warp_tunnel = true;
+                }
+                return Ok(found);
+            }
+            if let Ok(mut g) = st().lock() {
+                g.warp_tunnel = false;
+            }
+            Err(first_err)
+        }
+    }
 }
 
 /// Starts wireproxy with `conf_f` and waits until its HTTP port carries a request.
@@ -813,9 +941,8 @@ async fn connect_builtin(force_new: bool, cancel_at: Option<u64>) -> (Value, Opt
     if super::is_cancelled(cancel_at) {
         return (serde_json::json!({ "ok": false, "stopped": true, "message": "Stopped." }), None);
     }
-    if force_new && !warp_stable() {
-        drop_gate_tunnels();
-    }
+    // No gate streams are dropped here: a failed rotation keeps the live tunnel, and the streams
+    // only have to go once the exit address really changed (`remember_result` does that).
     let found = match warp_direct_start(WARP_DIRECT_PORT, force_new, cancel_at).await {
         Ok(f) => f,
         Err(e) => {
@@ -1103,8 +1230,29 @@ pub(super) async fn rotate_warp_cancellable(cancel_at: Option<u64>) -> Value {
 mod tests {
     use super::{
         WARP_ENDPOINTS, build_wireproxy_conf, clean_log_line, client_mode_arg, endpoint_candidates,
-        handshake_unanswered, registration_is_free, warp_traced,
+        handshake_unanswered, registration_is_free, registration_retry_delay, warp_traced,
     };
+
+    #[test]
+    fn a_refused_registration_waits_before_asking_again() {
+        use std::time::Duration;
+        // 429 and 5xx are "not now": back off, a little longer on the second try.
+        assert_eq!(registration_retry_delay(429, 0, None), Some(Duration::from_secs(3)));
+        assert_eq!(registration_retry_delay(429, 1, None), Some(Duration::from_secs(6)));
+        assert_eq!(registration_retry_delay(503, 0, None), Some(Duration::from_secs(1)));
+        assert_eq!(registration_retry_delay(503, 1, None), Some(Duration::from_secs(2)));
+        // The last attempt is final, and a refusal that is not "not now" is reported at once.
+        assert_eq!(registration_retry_delay(429, 2, None), None);
+        assert_eq!(registration_retry_delay(403, 0, None), None);
+        assert_eq!(registration_retry_delay(200, 0, None), None);
+    }
+
+    #[test]
+    fn retry_after_from_cloudflare_is_honoured_up_to_ten_seconds() {
+        use std::time::Duration;
+        assert_eq!(registration_retry_delay(429, 0, Some(7)), Some(Duration::from_secs(7)));
+        assert_eq!(registration_retry_delay(429, 0, Some(60)), Some(Duration::from_secs(10)));
+    }
 
     #[test]
     fn any_warp_trace_but_off_counts() {

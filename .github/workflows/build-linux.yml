@@ -73,7 +73,11 @@ jobs:
           ls -lh "$BIN"
           file "$BIN"
           sha256sum "$BIN" | tee "$RUNNER_TEMP/SHA256SUMS.txt"
+          # The old keep-working-ip patch and the real rotation path, both present in the source
+          # this binary was built from.
           grep -n "let reused = ip" opencode-app/crates/infinite-core/src/engine/probe.rs
+          grep -n "fn keep_current_address" opencode-app/crates/infinite-core/src/engine/mod.rs
+          grep -n "fn registration_retry_delay" opencode-app/crates/infinite-core/src/engine/warp.rs
 
       - name: Upload binary
         uses: actions/upload-artifact@v4

@@ -437,6 +437,53 @@ pub(self) fn burn_ip(ip: Option<&str>) {
     save_saved(&s);
 }
 
+/// The quota resets and WARP hands the same pool of exits back, so an address that answers now is
+/// not spent: a working address leaves the burned list instead of being skipped on the next run.
+pub(self) fn unburn_ip(ip: &str) {
+    if ip.is_empty() {
+        return;
+    }
+    let mut s = load_saved();
+    let had = s.burned.len();
+    s.burned.retain(|e| e != ip);
+    if s.burned.len() == had {
+        return;
+    }
+    if s.burned.is_empty() {
+        s.burned_at = 0.0;
+    }
+    save_saved(&s);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(self) enum AddressVerdict {
+    Works,
+    Spent,
+    Unknown,
+}
+
+/// What a probe's answer says about the address it was tested on. Only "ok" and "limit" are a
+/// verdict: a transport failure says nothing about the address itself.
+pub(self) fn address_verdict(state: &str) -> AddressVerdict {
+    match state {
+        "ok" => AddressVerdict::Works,
+        "limit" => AddressVerdict::Spent,
+        _ => AddressVerdict::Unknown,
+    }
+}
+
+pub(self) fn apply_address_verdict(verdict: AddressVerdict, ip: Option<&str>) {
+    match verdict {
+        AddressVerdict::Works => {
+            if let Some(ip) = ip {
+                unburn_ip(ip);
+            }
+        }
+        AddressVerdict::Spent => burn_ip(ip),
+        AddressVerdict::Unknown => {}
+    }
+}
+
 fn from_colons(text: &str) -> String {
     let parts: Vec<&str> = text.splitn(4, ':').collect();
     if parts.len() == 4
@@ -1745,9 +1792,45 @@ fn stopped_value(mode: String) -> Value {
     })
 }
 
-/// Rotates until the free model really answers on the new address. This is what makes "the limit
-/// is back" true instead of hopeful: an address that answers "limit" is spent, so the next one is
-/// tried, up to `max_tries` addresses. With nothing connected it connects WARP first.
+/// A rotation that could not hand over a new address must not cost the one the route still has.
+/// Tests the address in place (not a new one) and, when it answers, keeps it: the caller reports
+/// a working connection instead of an error that would send a working session to another route.
+async fn keep_current_address(command: &[String], mode: &str, cancel_at: Option<u64>) -> Option<Value> {
+    // A route that is not even carrying a request now cannot answer the model: do not spend a
+    // probe session on it.
+    let Some(traced) = net::exit_ip(upstream_url().as_deref(), "8", 12_000).await else {
+        return None;
+    };
+    let state = probe_state(command.to_vec(), cancel_at).await;
+    if state == "stopped" {
+        return Some(stopped_value(mode.to_string()));
+    }
+    if state != "ok" {
+        return None;
+    }
+    let ip = net::exit_ip(upstream_url().as_deref(), "8", 12_000).await.or(Some(traced));
+    if let Some(ip) = ip.as_deref() {
+        unburn_ip(ip);
+        if let Ok(mut g) = st().lock() {
+            g.known.insert(mode.to_string(), ip.to_string());
+        }
+    }
+    Some(serde_json::json!({
+        "ok": true,
+        "kept": true,
+        "ip": ip,
+        "mode": mode,
+        "checked": true,
+        "message": format!(
+            "{} — the change did not go through, and the current address still answers.",
+            probe::mode_label(mode)
+        )
+    }))
+}
+
+/// Rotates until the free model really answers on the new address. This is what "New IP" and the
+/// background rotation use; a change that could not happen keeps the address still in place when
+/// it answers, instead of failing the connection that was working.
 pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String> {
     let _rotating = RotationGuard::enter();
     let start = switch_ticket();
@@ -1813,15 +1896,35 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         );
         probe_state(command.clone(), Some(cancel_at)).await
     } else {
+        // The change did not go through (a refused registration, a route that would not rotate).
+        // The address in place is tested before the failure is reported: if it answers, it stays.
+        if !direct
+            && let Some(kept) =
+                keep_current_address(&command, &load_saved().mode, Some(cancel_at)).await
+        {
+            return Ok(kept);
+        }
         "failed".to_string()
     };
+    // Only "ok" and "limit" are a verdict on the address; a transport failure is not.
+    if rotated {
+        apply_address_verdict(address_verdict(&state), net["ip"].as_str());
+    }
+    let mut kept_checked = !rotated;
+    let mut last_ip = old_ip.clone();
+    // A route that answers "limit" on the address it already had did not rotate: that is a failed
+    // change, not a new address to test, and it is what makes Auto give up on a spent route.
+    let same_initial = old_ip.is_some() && net["ip"].as_str() == old_ip.as_deref();
+    if let Some(ip) = net["ip"].as_str() {
+        last_ip = Some(ip.to_string());
+    }
     if state == "stopped" || rotation_cancelled(cancel_at) {
         return Ok(stopped_value(load_saved().mode));
     }
     let mut tries = 1;
     // Rotations or probes that failed in a row. Under Auto, two of them hand over to the next route
     // instead of spending every attempt on a route that is down.
-    let mut fails = i64::from(state == "failed");
+    let mut fails = i64::from(state == "failed" || (state == "limit" && same_initial));
     // Every attempt the person set is used: a rotation that fails or an address that cannot be
     // tested is one spent attempt, not the end of the search.
     while state != "ok" && (load_saved().rotate_forever || tries < budget) {
@@ -1902,6 +2005,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         tries += 1;
         if again["ok"].as_bool() != Some(true) {
             fails += 1;
+            if !kept_checked {
+                kept_checked = true;
+                if let Some(kept) =
+                    keep_current_address(&command, &load_saved().mode, Some(cancel_at)).await
+                {
+                    return Ok(kept);
+                }
+            }
             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
                 return Ok(stopped_value(load_saved().mode));
             }
@@ -1921,7 +2032,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         if state == "stopped" || rotation_cancelled(cancel_at) {
             return Ok(stopped_value(load_saved().mode));
         }
-        if state == "failed" {
+        apply_address_verdict(address_verdict(&state), net["ip"].as_str());
+        // An address the route could not change is not a fresh address: a "limit" on it is a failed
+        // rotation, which is what lets Auto give up on a route that is out of clean exits.
+        let same_addr = last_ip.is_some() && net["ip"].as_str() == last_ip.as_deref();
+        if let Some(ip) = net["ip"].as_str() {
+            last_ip = Some(ip.to_string());
+        }
+        if state == "failed" || (state == "limit" && same_addr) {
             fails += 1;
             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
                 return Ok(stopped_value(load_saved().mode));
@@ -2394,6 +2512,17 @@ mod tests {
         limit_session, lock, lock_holder, mode_port, next_switch_ticket, now_ms, parse_socks,
         plan_switch, st, switch_ticket, take_cut_ticket, find_trailing_barren_resume_id, unlock_epoch,
     };
+
+    #[test]
+    fn only_a_verdict_burns_or_unburns_an_address() {
+        use super::{AddressVerdict, address_verdict};
+        assert_eq!(address_verdict("ok"), AddressVerdict::Works);
+        assert_eq!(address_verdict("limit"), AddressVerdict::Spent);
+        // A transport failure says nothing about the address: it must not burn it.
+        assert_eq!(address_verdict("failed"), AddressVerdict::Unknown);
+        assert_eq!(address_verdict("retry"), AddressVerdict::Unknown);
+        assert_eq!(address_verdict("stopped"), AddressVerdict::Unknown);
+    }
 
     #[test]
     fn diagnostics_keep_the_last_twenty_status_lines() {
