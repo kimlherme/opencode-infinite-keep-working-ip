@@ -1,5 +1,13 @@
 # OpenCode Infinite
 
+> **Patched snapshot — Rune 2.65.0 (branch `rune-2.65.0`).**
+> Upstream v2.65.0 with the keep-working-ip fixes ported: a burned/unchanged exit is probed
+> instead of skipped, a failed rotation keeps the current address when it still answers, and
+> WARP registers the new device before tearing the live tunnel down (with `/reg` backoff and a
+> fallback to the previous profile) and drops gate streams whenever the tunnel stops, which is
+> what prevents `ECONNREFUSED` during automatic rotation. Full diff in
+> `keep-working-ip-2.65.0.patch`; CI artifact `opencode-desktop-linux-x64-2.65.0-keep-ip`.
+
 OpenCode Infinite keeps an OpenCode chat working when the free-tier allowance runs out. Instead of showing a visible `continue`, it changes the exit IP, checks the new route on a disposable session, and resumes the same conversation.
 
 There are **two desktop versions**. They share the same engine and the same recovery behaviour; they differ in how the window is built.

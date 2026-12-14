@@ -56,9 +56,9 @@ cd opencode-app
 export CARGO_TARGET_DIR=$HOME/oc-rs-t
 export RUSTUP_TOOLCHAIN=1.99.1
 
-# Match the installed 2.64.0 build so the app keeps using ~/.local/share/rune-opencode/cli/2.64.0-x64
+# Match the installed 2.65.0 build so the app keeps using ~/.local/share/rune-opencode/cli/2.65.0-x64
 export OPENCODE_RUNE_BUILD_CHANNEL=latest
-export OPENCODE_RUNE_VERSION=2.64.0
+export OPENCODE_RUNE_VERSION=2.65.0
 
 cargo build --profile release-quick -p opencode-desktop
 ```
@@ -98,9 +98,9 @@ Do **not** commit the binary into the repository (GitHub rejects files over 100 
 GitHub token with `repo` scope is available in the environment, publish it as a release asset:
 
 ```bash
-gh release create v2.64.0-keep-ip \
+gh release create v2.65.0-keep-ip \
   "$HOME/oc-rs-t/release-quick/opencode-desktop" \
-  --title "OpenCode Infinite 2.64.0 + keep-working-ip" \
+  --title "OpenCode Infinite 2.65.0 + keep-working-ip" \
   --notes "Built from this repo. Replaces opencode-desktop in the portable install."
 ```
 

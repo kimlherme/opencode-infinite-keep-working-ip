@@ -1,0 +1,685 @@
+diff --git i/opencode-app/crates/infinite-core/src/engine/mod.rs w/opencode-app/crates/infinite-core/src/engine/mod.rs
+index 52c741b3..52f03750 100644
+--- i/opencode-app/crates/infinite-core/src/engine/mod.rs
++++ w/opencode-app/crates/infinite-core/src/engine/mod.rs
+@@ -449,6 +449,53 @@ pub(self) fn burn_ip(ip: Option<&str>) {
+     save_saved(&s);
+ }
+ 
++/// The quota resets and WARP hands the same pool of exits back, so an address that answers now is
++/// not spent: a working address leaves the burned list instead of being skipped on the next run.
++pub(self) fn unburn_ip(ip: &str) {
++    if ip.is_empty() {
++        return;
++    }
++    let mut s = load_saved();
++    let had = s.burned.len();
++    s.burned.retain(|e| e != ip);
++    if s.burned.len() == had {
++        return;
++    }
++    if s.burned.is_empty() {
++        s.burned_at = 0.0;
++    }
++    save_saved(&s);
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(self) enum AddressVerdict {
++    Works,
++    Spent,
++    Unknown,
++}
++
++/// What a probe's answer says about the address it was tested on. Only "ok" and "limit" are a
++/// verdict: a transport failure says nothing about the address itself.
++pub(self) fn address_verdict(state: &str) -> AddressVerdict {
++    match state {
++        "ok" => AddressVerdict::Works,
++        "limit" => AddressVerdict::Spent,
++        _ => AddressVerdict::Unknown,
++    }
++}
++
++pub(self) fn apply_address_verdict(verdict: AddressVerdict, ip: Option<&str>) {
++    match verdict {
++        AddressVerdict::Works => {
++            if let Some(ip) = ip {
++                unburn_ip(ip);
++            }
++        }
++        AddressVerdict::Spent => burn_ip(ip),
++        AddressVerdict::Unknown => {}
++    }
++}
++
+ fn from_colons(text: &str) -> String {
+     let parts: Vec<&str> = text.splitn(4, ':').collect();
+     if parts.len() == 4
+@@ -1799,6 +1846,42 @@ fn stopped_value(mode: String) -> Value {
+     })
+ }
+ 
++/// A rotation that could not hand over a new address must not cost the one the route still has.
++/// Tests the address in place (not a new one) and, when it answers, keeps it: the caller reports
++/// a working connection instead of an error that would send a working session to another route.
++async fn keep_current_address(command: &[String], mode: &str, cancel_at: Option<u64>) -> Option<Value> {
++    // A route that is not even carrying a request now cannot answer the model: do not spend a
++    // probe session on it.
++    let Some(traced) = net::exit_ip(upstream_url().as_deref(), "8", 12_000).await else {
++        return None;
++    };
++    let state = probe_state(command.to_vec(), cancel_at).await;
++    if state == "stopped" {
++        return Some(stopped_value(mode.to_string()));
++    }
++    if state != "ok" {
++        return None;
++    }
++    let ip = net::exit_ip(upstream_url().as_deref(), "8", 12_000).await.or(Some(traced));
++    if let Some(ip) = ip.as_deref() {
++        unburn_ip(ip);
++        if let Ok(mut g) = st().lock() {
++            g.known.insert(mode.to_string(), ip.to_string());
++        }
++    }
++    Some(serde_json::json!({
++        "ok": true,
++        "kept": true,
++        "ip": ip,
++        "mode": mode,
++        "checked": true,
++        "message": format!(
++            "{} — the change did not go through, and the current address still answers.",
++            probe::mode_label(mode)
++        )
++    }))
++}
++
+ /// Under Auto, a route that fails twice or answers "limit" on two fresh exits is spent: Auto moves
+ /// on to the next route instead of spending the rest of the attempts on the same one. A route
+ /// picked by hand has nowhere to move to, so it keeps its whole budget.
+@@ -1874,18 +1957,38 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
+         );
+         probe_state(command.clone(), Some(cancel_at)).await
+     } else {
++        // The change did not go through (a refused registration, a route that would not rotate).
++        // The address in place is tested before the failure is reported: if it answers, it stays.
++        if !direct
++            && let Some(kept) =
++                keep_current_address(&command, &load_saved().mode, Some(cancel_at)).await
++        {
++            return Ok(kept);
++        }
+         "failed".to_string()
+     };
++    // Only "ok" and "limit" are a verdict on the address; a transport failure is not.
++    if rotated {
++        apply_address_verdict(address_verdict(&state), net["ip"].as_str());
++    }
++    let mut kept_checked = !rotated;
++    let mut last_ip = old_ip.clone();
++    // A route that answers "limit" on the address it already had did not rotate: that is a failed
++    // change, not a new address to test, and it is what makes Auto give up on a spent route.
++    let same_initial = old_ip.is_some() && net["ip"].as_str() == old_ip.as_deref();
++    if let Some(ip) = net["ip"].as_str() {
++        last_ip = Some(ip.to_string());
++    }
+     if state == "stopped" || rotation_cancelled(cancel_at) {
+         return Ok(stopped_value(load_saved().mode));
+     }
+     let mut tries = 1;
+     // Rotations or probes that failed in a row. Under Auto, two of them hand over to the next route
+     // instead of spending every attempt on a route that is down.
+-    let mut fails = i64::from(state == "failed");
++    let mut fails = i64::from(state == "failed" || (state == "limit" && same_initial));
+     // A route that keeps answering "limit" on fresh exits is spent, not unlucky. Under Auto it
+     // hands over to the next route instead of spending every attempt on the same one.
+-    let mut limit_streak = i64::from(state == "limit");
++    let mut limit_streak = i64::from(state == "limit" && !same_initial);
+     // Every attempt the person set is used: a rotation that fails or an address that cannot be
+     // tested is one spent attempt, not the end of the search.
+     while state != "ok" && (load_saved().rotate_forever || tries < budget) {
+@@ -1967,6 +2070,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
+         tries += 1;
+         if again["ok"].as_bool() != Some(true) {
+             fails += 1;
++            if !kept_checked {
++                kept_checked = true;
++                if let Some(kept) =
++                    keep_current_address(&command, &load_saved().mode, Some(cancel_at)).await
++                {
++                    return Ok(kept);
++                }
++            }
+             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
+                 return Ok(stopped_value(load_saved().mode));
+             }
+@@ -1986,7 +2097,14 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
+         if state == "stopped" || rotation_cancelled(cancel_at) {
+             return Ok(stopped_value(load_saved().mode));
+         }
+-        if state == "failed" {
++        apply_address_verdict(address_verdict(&state), net["ip"].as_str());
++        // An address the route could not change is not a fresh address: a "limit" on it is a failed
++        // rotation, which is what lets Auto give up on a route that is out of clean exits.
++        let same_addr = last_ip.is_some() && net["ip"].as_str() == last_ip.as_deref();
++        if let Some(ip) = net["ip"].as_str() {
++            last_ip = Some(ip.to_string());
++        }
++        if state == "failed" || (state == "limit" && same_addr) {
+             fails += 1;
+             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
+                 return Ok(stopped_value(load_saved().mode));
+@@ -1994,7 +2112,11 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
+         } else {
+             fails = 0;
+         }
+-        limit_streak = if state == "limit" { limit_streak + 1 } else { 0 };
++        if state == "limit" && !same_addr {
++            limit_streak += 1;
++        } else if state != "limit" {
++            limit_streak = 0;
++        }
+     }
+     if rotation_cancelled(cancel_at) {
+         return Ok(stopped_value(load_saved().mode));
+@@ -2498,6 +2620,17 @@ mod tests {
+         assert!(!super::route_is_spent(9, 9, false));
+     }
+ 
++    #[test]
++    fn only_a_verdict_burns_or_unburns_an_address() {
++        use super::{AddressVerdict, address_verdict};
++        assert_eq!(address_verdict("ok"), AddressVerdict::Works);
++        assert_eq!(address_verdict("limit"), AddressVerdict::Spent);
++        // A transport failure says nothing about the address: it must not burn it.
++        assert_eq!(address_verdict("failed"), AddressVerdict::Unknown);
++        assert_eq!(address_verdict("retry"), AddressVerdict::Unknown);
++        assert_eq!(address_verdict("stopped"), AddressVerdict::Unknown);
++    }
++
+     #[test]
+     fn diagnostics_keep_the_last_twenty_status_lines() {
+         for i in 0..25 {
+diff --git i/opencode-app/crates/infinite-core/src/engine/probe.rs w/opencode-app/crates/infinite-core/src/engine/probe.rs
+index 98ffa3c5..5cf12560 100644
+--- i/opencode-app/crates/infinite-core/src/engine/probe.rs
++++ w/opencode-app/crates/infinite-core/src/engine/probe.rs
+@@ -912,12 +912,13 @@ async fn hunt_chain(
+             }
+         }
+         let ip = net["ip"].as_str().map(ToOwned::to_owned);
+-        if let Some(ref addr) = ip
+-            && (before.as_deref() == Some(addr.as_str()) || is_burned(addr))
+-        {
+-            continue;
+-        }
+-        if load_saved().fast && force_probe != Some(true) {
++        // A burned or unchanged address is only a hint from an earlier run, never a verdict: the
++        // free quota resets, and WARP tends to hand the same small pool of exits back. Probe it
++        // like any other candidate, so a working exit is kept instead of silently skipped.
++        let reused = ip
++            .as_deref()
++            .is_some_and(|addr| before.as_deref() == Some(addr) || is_burned(addr));
++        if load_saved().fast && force_probe != Some(true) && !reused {
+             let msg = format!(
+                 "{} - not checked (fast mode)",
+                 net["message"].as_str().unwrap_or("")
+@@ -956,6 +957,7 @@ async fn hunt_chain(
+         }
+         let is_tunnel = st().lock().ok().is_some_and(|g| g.warp_tunnel);
+         if state == "limit"
++            && !reused
+             && cur_mode == "WARP"
+             && auto_engine
+             && is_tunnel
+@@ -975,11 +977,16 @@ async fn hunt_chain(
+         // A route picked by hand has nowhere to move on to, so it gets a few more fresh exits;
+         // in Rotate until it works mode, keep looping unless Auto can rotate to another route.
+         if state == "limit" {
+-            limit_streak += 1;
+-            if limit_streak >= limit_streak_max(load_saved().auto_route)
+-                && (!forever || load_saved().auto_route)
+-            {
+-                break;
++            // A re-tested burned/same address is expected to answer "limit"; that says the quota
++            // is still spent on that exit, not that the account is, so it must not fill the
++            // fresh-limit streak that makes Auto give up on the route.
++            if !reused {
++                limit_streak += 1;
++                if limit_streak >= limit_streak_max(load_saved().auto_route)
++                    && (!forever || load_saved().auto_route)
++                {
++                    break;
++                }
+             }
+         } else {
+             limit_streak = 0;
+diff --git i/opencode-app/crates/infinite-core/src/engine/warp.rs w/opencode-app/crates/infinite-core/src/engine/warp.rs
+index c5b60f7b..d2dd0027 100644
+--- i/opencode-app/crates/infinite-core/src/engine/warp.rs
++++ w/opencode-app/crates/infinite-core/src/engine/warp.rs
+@@ -174,9 +174,10 @@ pub(super) async fn warp_direct_stop() {
+     })
+     .await
+     .ok();
+-    if warp_stable() {
+-        drop_gate_tunnels();
+-    }
++    // Every stream the gate routed through this tunnel is dead the moment wireproxy goes down:
++    // close them so the clients reconnect through whatever answers next, instead of hanging on a
++    // socket that will never carry another byte.
++    drop_gate_tunnels();
+ }
+ 
+ pub(crate) fn ready_probe(port: u16, timeout_ms: u64) -> bool {
+@@ -317,13 +318,12 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
+         "type": if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "macOS" } else { "Linux" },
+         "warp_enabled": true
+     });
+-    let stable = warp_stable();
+     let send_reg = |ipv4_only: bool| {
+         let payload = payload.clone();
+         async move {
+             let mut builder = reqwest::Client::builder()
+                 .no_proxy()
+-                .timeout(Duration::from_secs(if stable { 20 } else { 30 }));
++                .timeout(Duration::from_secs(30));
+             if ipv4_only {
+                 builder = builder.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+             }
+@@ -344,38 +344,87 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
+         "Could not reach Cloudflare to register WARP. This network may block it: try Psiphon or Lantern."
+             .to_string()
+     };
+-    let resp = match send_reg(false).await {
+-        Ok(r) => r,
+-        Err(_) if stable => send_reg(true).await.map_err(|_| unreachable())?,
+-        Err(_) => return Err(unreachable()),
+-    };
+-    let status = resp.status();
+-    let body: Value = resp.json().await.unwrap_or(Value::Null);
+-    let addr = body["config"]["interface"]["addresses"]["v4"]
+-        .as_str()
+-        .unwrap_or("");
+-    let addr6 = body["config"]["interface"]["addresses"]["v6"]
+-        .as_str()
+-        .unwrap_or("");
+-    let pk = body["config"]["peers"][0]["public_key"]
+-        .as_str()
+-        .unwrap_or("");
+-    let ep = body["config"]["peers"][0]["endpoint"]["host"]
+-        .as_str()
+-        .unwrap_or("");
+-    if !status.is_success() || addr.is_empty() || pk.is_empty() || ep.is_empty() {
+-        return Err(format!(
+-            "Cloudflare refused the WARP registration (HTTP {}).",
+-            status.as_u16()
+-        ));
++    // A burst of rotations is exactly what Cloudflare rate-limits: 429 (or a 5xx during an
++    // outage) means "not now", not "never". Backing off here is what keeps a refused
++    // registration from becoming a failed rotation and a run of probe sessions in a row.
++    let mut last_err = unreachable();
++    for attempt in 0..3u32 {
++        // The direct attempt first, then IPv4-only: some networks break IPv6 without saying so.
++        let resp = match send_reg(false).await {
++            Ok(r) => r,
++            Err(_) => match send_reg(true).await {
++                Ok(r) => r,
++                Err(_) => {
++                    last_err = unreachable();
++                    if attempt < 2 {
++                        tokio::time::sleep(Duration::from_secs(1)).await;
++                    }
++                    continue;
++                }
++            },
++        };
++        let status = resp.status().as_u16();
++        let retry_after = resp
++            .headers()
++            .get("retry-after")
++            .and_then(|v| v.to_str().ok())
++            .and_then(|v| v.trim().parse::<u64>().ok());
++        let body: Value = resp.json().await.unwrap_or(Value::Null);
++        let addr = body["config"]["interface"]["addresses"]["v4"]
++            .as_str()
++            .unwrap_or("");
++        let addr6 = body["config"]["interface"]["addresses"]["v6"]
++            .as_str()
++            .unwrap_or("");
++        let pk = body["config"]["peers"][0]["public_key"]
++            .as_str()
++            .unwrap_or("");
++        let ep = body["config"]["peers"][0]["endpoint"]["host"]
++            .as_str()
++            .unwrap_or("");
++        if (200..300).contains(&status) && !addr.is_empty() && !pk.is_empty() && !ep.is_empty() {
++            return Ok(serde_json::json!({
++                "privateKey": privkey,
++                "address": addr,
++                "address6": addr6,
++                "peerKey": pk,
++                "endpoint": ep,
++            }));
++        }
++        last_err = if (200..300).contains(&status) {
++            format!("Cloudflare answered the WARP registration without an address (HTTP {status}).")
++        } else if status == 429 {
++            "Cloudflare refused the WARP registration (HTTP 429, rate limited).".to_string()
++        } else {
++            format!("Cloudflare refused the WARP registration (HTTP {status}).")
++        };
++        match registration_retry_delay(status, attempt, retry_after) {
++            Some(d) => tokio::time::sleep(d).await,
++            None => return Err(last_err),
++        }
+     }
+-    Ok(serde_json::json!({
+-        "privateKey": privkey,
+-        "address": addr,
+-        "address6": addr6,
+-        "peerKey": pk,
+-        "endpoint": ep,
+-    }))
++    Err(last_err)
++}
++
++/// How long to wait before asking Cloudflare for a registration again. `None` means the answer is
++/// final: a 4xx that is not 429, a success with a bad body, or the last attempt.
++fn registration_retry_delay(
++    status: u16,
++    attempt: u32,
++    retry_after: Option<u64>,
++) -> Option<Duration> {
++    if attempt >= 2 {
++        return None;
++    }
++    let base = match status {
++        429 => 3,
++        500..=599 => 1,
++        _ => return None,
++    };
++    // Never wait longer than ten seconds: the person is waiting on the rotation.
++    Some(Duration::from_secs(
++        retry_after.map(|s| s.min(10)).unwrap_or(base * (attempt as u64 + 1)),
++    ))
+ }
+ 
+ async fn verify_tunnel_trace(
+@@ -509,150 +558,103 @@ pub(super) async fn warp_direct_start(
+     if !exe.exists() {
+         return Err("The WARP tunnel (wireproxy) is missing from this build.".into());
+     }
+-    let stable = warp_stable();
+     let state_f = state_dir().join("warp-direct.json");
+     let _ = std::fs::create_dir_all(state_dir());
+     let conf_f = state_dir().join("warp-direct.conf");
+     let log_f = state_dir().join("warp-direct.log");
+ 
+-    if stable {
+-        let prev_profile = read_cached_profile(&state_f);
+-        let preferred_ep = prev_profile
+-            .as_ref()
+-            .and_then(|p| p["endpoint"].as_str())
+-            .filter(|s| !s.is_empty() && *s != DEFAULT_WARP_HOST)
+-            .map(ToOwned::to_owned)
+-            .or_else(remembered_endpoint);
+-
+-        if force_new {
+-            // Register BEFORE stopping the live tunnel or replacing warp-direct.json: a 429 or
+-            // outage on /reg keeps the working tunnel alive instead of failing 18120 with 502.
+-            let fresh = seed_endpoint(register_warp_profile().await?, preferred_ep.as_deref());
+-            if super::is_cancelled(cancel_at) {
+-                return Err("Stopped.".into());
+-            }
+-            warp_direct_stop().await;
+-            match try_profile_endpoints(
+-                &exe,
+-                &conf_f,
+-                &log_f,
+-                &state_f,
+-                port,
+-                &fresh,
+-                Some(5),
+-                cancel_at,
+-            )
+-            .await
+-            {
+-                Ok(found) => return Ok(found),
+-                Err(first_err) => {
+-                    if super::is_cancelled(cancel_at) || first_err == "Stopped." {
+-                        return Err("Stopped.".into());
+-                    }
+-                    if let Ok(backup) = register_warp_profile().await {
+-                        if super::is_cancelled(cancel_at) {
+-                            return Err("Stopped.".into());
+-                        }
+-                        let backup = seed_endpoint(backup, preferred_ep.as_deref());
+-                        if let Ok(found) = try_profile_endpoints(
+-                            &exe, &conf_f, &log_f, &state_f, port, &backup, None, cancel_at,
+-                        )
+-                        .await
+-                        {
+-                            return Ok(found);
+-                        }
+-                        if super::is_cancelled(cancel_at) {
+-                            return Err("Stopped.".into());
+-                        }
+-                    }
+-                    if let Some(prev) = prev_profile
+-                        && !super::is_cancelled(cancel_at)
+-                        && try_profile_endpoints(
+-                            &exe,
+-                            &conf_f,
+-                            &log_f,
+-                            &state_f,
+-                            port,
+-                            &prev,
+-                            Some(3),
+-                            cancel_at,
+-                        )
+-                        .await
+-                        .is_ok()
+-                    {
+-                        if let Ok(mut g) = st().lock() {
+-                            g.warp_tunnel = true;
+-                        }
+-                        // Still a failed rotation (same exit), but WARP itself works: say so.
+-                        return Err(format!(
+-                            "Could not get a new WARP address ({first_err}). The previous WARP connection is still on."
+-                        ));
+-                    }
+-                    return Err(first_err);
++    // A rotation registers the new device BEFORE the live tunnel is put down: when Cloudflare
++    // refuses the registration (429 during a burst, an outage), the connection the person is
++    // using stays exactly as it was instead of WARP going dark with nothing to fall back to.
++    let prev_profile = read_cached_profile(&state_f);
++    let preferred_ep = prev_profile
++        .as_ref()
++        .and_then(|p| p["endpoint"].as_str())
++        .filter(|s| !s.is_empty() && *s != DEFAULT_WARP_HOST)
++        .map(ToOwned::to_owned)
++        .or_else(remembered_endpoint);
++    let fresh = if force_new {
++        match register_warp_profile().await {
++            Ok(p) => Some(seed_endpoint(p, preferred_ep.as_deref())),
++            Err(e) => {
++                if prev_profile.is_some() {
++                    // Nothing was touched: the tunnel that was up is still up and still answers.
++                    return Err(format!(
++                        "Could not get a new WARP address ({e}). The previous WARP connection is still on."
++                    ));
+                 }
++                return Err(e);
+             }
+         }
+-
+-        warp_direct_stop().await;
+-        let used_cached = prev_profile.is_some();
+-        let profile = match prev_profile {
+-            Some(p) => p,
+-            None => seed_endpoint(register_warp_profile().await?, preferred_ep.as_deref()),
+-        };
+-        return match try_profile_endpoints(
+-            &exe,
+-            &conf_f,
+-            &log_f,
+-            &state_f,
+-            port,
+-            &profile,
+-            Some(5),
+-            cancel_at,
+-        )
+-        .await
+-        {
+-            Ok(found) => Ok(found),
+-            Err(first_err) => {
+-                if super::is_cancelled(cancel_at) || first_err == "Stopped." {
+-                    return Err("Stopped.".into());
+-                }
+-                if let Ok(fresh) = register_warp_profile().await {
+-                    let fresh = seed_endpoint(fresh, preferred_ep.as_deref());
+-                    if let Ok(found) = try_profile_endpoints(
+-                        &exe, &conf_f, &log_f, &state_f, port, &fresh, None, cancel_at,
+-                    )
+-                    .await
+-                    {
+-                        return Ok(found);
+-                    }
+-                }
+-                if used_cached
+-                    && !super::is_cancelled(cancel_at)
+-                    && let Ok(found) = try_profile_endpoints(
+-                        &exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at,
+-                    )
+-                    .await
+-                {
+-                    return Ok(found);
+-                }
+-                Err(first_err)
+-            }
+-        };
+-    }
++    } else {
++        None
++    };
+ 
+     warp_direct_stop().await;
+     if force_new {
+         let _ = std::fs::remove_file(&state_f);
+     }
+-    let profile = match read_cached_profile(&state_f) {
+-        Some(p) => p,
+-        None => {
+-            let p = register_warp_profile().await?;
++    let profile = match fresh {
++        Some(p) => {
+             write_state_profile(&state_f, &p);
+             p
+         }
++        None => match prev_profile.clone() {
++            Some(p) => p,
++            None => {
++                let p = match register_warp_profile().await {
++                    Ok(p) => p,
++                    Err(e) => {
++                        if let Ok(mut g) = st().lock() {
++                            g.warp_tunnel = false;
++                        }
++                        return Err(e);
++                    }
++                };
++                write_state_profile(&state_f, &p);
++                p
++            }
++        },
+     };
+-    try_profile_endpoints(&exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at).await
++    match try_profile_endpoints(&exe, &conf_f, &log_f, &state_f, port, &profile, None, cancel_at).await
++    {
++        Ok(found) => Ok(found),
++        Err(first_err) => {
++            if super::is_cancelled(cancel_at) || first_err == "Stopped." {
++                return Err("Stopped.".into());
++            }
++            // The address Cloudflare handed out may not answer on this network. One more
++            // registration, then the profile that was working before: an address that answers
++            // beats a failed rotation that also loses the previous connection.
++            if let Ok(backup) = register_warp_profile().await {
++                let backup = seed_endpoint(backup, preferred_ep.as_deref());
++                if let Ok(found) = try_profile_endpoints(
++                    &exe, &conf_f, &log_f, &state_f, port, &backup, None, cancel_at,
++                )
++                .await
++                {
++                    return Ok(found);
++                }
++            }
++            if let Some(prev) = prev_profile
++                && !super::is_cancelled(cancel_at)
++                && let Ok(found) = try_profile_endpoints(
++                    &exe, &conf_f, &log_f, &state_f, port, &prev, Some(3), cancel_at,
++                )
++                .await
++            {
++                write_state_profile(&state_f, &prev);
++                if let Ok(mut g) = st().lock() {
++                    g.warp_tunnel = true;
++                }
++                return Ok(found);
++            }
++            if let Ok(mut g) = st().lock() {
++                g.warp_tunnel = false;
++            }
++            Err(first_err)
++        }
++    }
+ }
+ 
+ /// Starts wireproxy with `conf_f` and waits until its HTTP port carries a request.
+@@ -816,9 +818,8 @@ async fn connect_builtin(force_new: bool, cancel_at: Option<u64>) -> (Value, Opt
+     if super::is_cancelled(cancel_at) {
+         return (serde_json::json!({ "ok": false, "stopped": true, "message": "Stopped." }), None);
+     }
+-    if force_new && !warp_stable() {
+-        drop_gate_tunnels();
+-    }
++    // No gate streams are dropped here: a failed rotation keeps the live tunnel, and the streams
++    // only have to go once the exit address really changed (`remember_result` does that).
+     let found = match warp_direct_start(WARP_DIRECT_PORT, force_new, cancel_at).await {
+         Ok(f) => f,
+         Err(e) => {
+@@ -1109,9 +1110,30 @@ pub(super) async fn rotate_warp_cancellable(cancel_at: Option<u64>) -> Value {
+ mod tests {
+     use super::{
+         WARP_ENDPOINTS, build_wireproxy_conf, clean_log_line, client_mode_arg, endpoint_candidates,
+-        handshake_unanswered, registration_is_free, warp_traced,
++        handshake_unanswered, registration_is_free, registration_retry_delay, warp_traced,
+     };
+ 
++    #[test]
++    fn a_refused_registration_waits_before_asking_again() {
++        use std::time::Duration;
++        // 429 and 5xx are "not now": back off, a little longer on the second try.
++        assert_eq!(registration_retry_delay(429, 0, None), Some(Duration::from_secs(3)));
++        assert_eq!(registration_retry_delay(429, 1, None), Some(Duration::from_secs(6)));
++        assert_eq!(registration_retry_delay(503, 0, None), Some(Duration::from_secs(1)));
++        assert_eq!(registration_retry_delay(503, 1, None), Some(Duration::from_secs(2)));
++        // The last attempt is final, and a refusal that is not "not now" is reported at once.
++        assert_eq!(registration_retry_delay(429, 2, None), None);
++        assert_eq!(registration_retry_delay(403, 0, None), None);
++        assert_eq!(registration_retry_delay(200, 0, None), None);
++    }
++
++    #[test]
++    fn retry_after_from_cloudflare_is_honoured_up_to_ten_seconds() {
++        use std::time::Duration;
++        assert_eq!(registration_retry_delay(429, 0, Some(7)), Some(Duration::from_secs(7)));
++        assert_eq!(registration_retry_delay(429, 0, Some(60)), Some(Duration::from_secs(10)));
++    }
++
+     #[test]
+     fn any_warp_trace_but_off_counts() {
+         assert!(warp_traced("ip=1.2.3.4\nwarp=on\n"));
