@@ -112,6 +112,30 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
 pub type RestartSidecarFn = Arc<dyn Fn() + Send + Sync>;
 pub type OnStatusFn = Arc<dyn Fn(StatusEvent) + Send + Sync>;
 
+/// The recovery entry point the watch loop itself uses, kept so a caller that saw the limit event on
+/// its own feed can hand it over instead of rotating on its own.
+static LIMIT_TRIGGER: OnceLock<Arc<dyn Fn(String, String, bool) + Send + Sync>> = OnceLock::new();
+
+/// Asks the watch loop to recover a chat that reached the free limit.
+///
+/// The desktop UI reads `session.step.failed` from its own event feed and used to run its own
+/// rotation: the watch loop saw the same event, waited 2 s for the engine lock the UI held, then
+/// rotated again for the same chat. It answered by rotating, so it never resumed the chat either.
+/// Handing the session over keeps one owner for the pending set, the rotation and the resume.
+/// Returns false when no watch loop is running, so the caller can fall back to rotating itself.
+pub fn request_limit_recovery(session_id: &str) -> bool {
+    if session_id.is_empty() {
+        return false;
+    }
+    let Some(trigger) = LIMIT_TRIGGER.get() else {
+        return false;
+    };
+    // `true` for `from_stream`: the caller saw the event on the sidecar's own stream, so the quiet
+    // window that only guards the renderer's duplicate deliveries must not block it.
+    trigger("limit reached".into(), session_id.to_string(), true);
+    true
+}
+
 struct WatchState {
     last: f64,
     streak: i64,
@@ -143,6 +167,26 @@ fn wst() -> &'static Mutex<WatchState> {
             retries: 0,
         })
     })
+}
+
+/// Takes the watch state even after a panic poisoned it. These guards live in the long-lived SSE and
+/// watchdog tasks, and this state is only counters: a panic elsewhere must not kill the loop that
+/// recovers chats for the rest of the session.
+fn wst_lock() -> std::sync::MutexGuard<'static, WatchState> {
+    wst().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Takes the next `\n\n`-terminated block out of `buffer` as text.
+///
+/// The decode has to happen per block, not per chunk: a chunk can end in the middle of a multi-byte
+/// character, and `String::from_utf8_lossy` on the chunk replaced that half with U+FFFD. The block
+/// that followed was then invalid JSON, `limit_session` returned nothing for it, and the free limit
+/// was never acted on — silently, since nothing is logged for a block that does not parse.
+fn take_block(buffer: &mut Vec<u8>) -> Option<String> {
+    let idx = buffer.windows(2).position(|w| w == b"\n\n")?;
+    let block = String::from_utf8_lossy(&buffer[..idx]).into_owned();
+    buffer.drain(..idx + 2);
+    Some(block)
 }
 
 /// Spawns background SSE + 15s IP watchdog loops inside the shared Tokio runtime.
@@ -185,6 +229,8 @@ pub fn start_background_watch(
             trigger_rotate_async(why, session_id, from_stream, sc, rst, upd, cmd_fn).await;
         });
     });
+    let trigger_shared: Arc<dyn Fn(String, String, bool) + Send + Sync> = trigger_rotate.clone();
+    let _ = LIMIT_TRIGGER.set(trigger_shared);
 
     // 15s IP connection watchdog
     let trig_wd = Arc::clone(&trigger_rotate);
@@ -276,12 +322,10 @@ pub fn start_background_watch(
                     {
                         flush_tokens();
                     }
-                    let mut buffer = String::new();
+                    let mut buffer: Vec<u8> = Vec::new();
                     while let Ok(Some(chunk)) = resp.chunk().await {
-                        buffer.push_str(&String::from_utf8_lossy(&chunk));
-                        while let Some(idx) = buffer.find("\n\n") {
-                            let block = buffer[..idx].to_string();
-                            buffer.drain(..idx + 2);
+                        buffer.extend_from_slice(&chunk);
+                        while let Some(block) = take_block(&mut buffer) {
                             if let Ok(Value::String(sid)) = limit_session(block.clone())
                                 && !sid.is_empty()
                             {
@@ -291,7 +335,7 @@ pub fn start_background_watch(
                                 // Background swap on free-limit retry
                                 let should_swap = {
                                     let now = now_ms();
-                                    let mut g = wst().lock().unwrap();
+                                    let mut g = wst_lock();
                                     let locked = super::engine::lock_holder(Some(now))
                                         .ok()
                                         .and_then(|v| v.as_str().map(|s| !s.is_empty()))
@@ -444,11 +488,11 @@ async fn trigger_rotate_async(
     if !session_id.is_empty() {
         pending_insert(&session_id);
         // A new limit event starts a new round of automatic retries.
-        wst().lock().unwrap().retries = 0;
+        wst_lock().retries = 0;
     }
     let rec_guard = is_limit_reason(&why).then(RecoveryGuard::enter);
     let (last, streak) = {
-        let mut g = wst().lock().unwrap();
+        let mut g = wst_lock();
         if now - g.last > 180_000.0 {
             g.streak = 0;
         }
@@ -511,7 +555,7 @@ async fn trigger_rotate_async(
         return;
     }
     {
-        let mut g = wst().lock().unwrap();
+        let mut g = wst_lock();
         g.last = now;
         g.streak += 1;
     }
@@ -549,7 +593,7 @@ async fn trigger_rotate_async(
     // waiting chat sends no new limit event, the rotation itself is tried again a little later.
     if r["ok"].as_bool() != Some(true) {
         let again = {
-            let mut g = wst().lock().unwrap();
+            let mut g = wst_lock();
             let again = should_retry(&r, !pending_is_empty(), g.retries);
             if again {
                 g.retries += 1;
@@ -599,22 +643,34 @@ async fn trigger_rotate_async(
             ip: r["ip"].as_str().map(ToOwned::to_owned),
         });
     }
-    wst().lock().unwrap().retries = 0;
+    wst_lock().retries = 0;
     let mode = get_mode().ok().and_then(|v| v.as_str().map(ToOwned::to_owned)).unwrap_or_default();
     if mode != "WARP" && mode != "PROXY" {
         restart_sidecar();
     }
-    if let Some((url, pass)) = sidecar_url() {
-        let _ = set_sidecar(Some(url), pass);
-    }
     for sid in pending_take_all() {
-        let _ = resume_session(sid).await;
+        // A restarted sidecar publishes a new address and password a moment later, and a chat that
+        // never woke must stay queued: nothing else triggers another rotation for it.
+        let mut woke = false;
+        for _ in 0..3 {
+            if let Some((url, pass)) = sidecar_url() {
+                let _ = set_sidecar(Some(url), pass);
+            }
+            if resume_session(sid.clone()).await.unwrap_or(Value::Bool(false)).as_bool() == Some(true) {
+                woke = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if !woke {
+            pending_insert(&sid);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LIMIT_RETRIES, should_retry};
+    use super::{LIMIT_RETRIES, should_retry, take_block};
     use serde_json::json;
 
     #[test]
@@ -626,5 +682,23 @@ mod tests {
         assert!(!should_retry(&json!({ "ok": false, "superseded": true }), true, 0), "None cut in");
         assert!(!should_retry(&json!({ "ok": false, "stopped": true }), true, 0), "user stopped");
         assert!(should_retry(&serde_json::Value::Null, true, 0), "an error result is retried too");
+    }
+
+    #[test]
+    fn a_chunk_split_inside_a_character_keeps_the_event() {
+        // A chunk can end between the two bytes of `ñ`. Decoding the chunk on its own put U+FFFD
+        // there, the block became invalid JSON and the limit it carried was dropped without a word.
+        let event = "data: {\"t\":\"ñ\"}\n\n".as_bytes();
+        // Ends right after the 0xC3 that opens `ñ`, i.e. between its two bytes.
+        let split = event.iter().position(|b| *b == 0xC3).expect("ñ is there") + 1;
+        let mut buffer = Vec::new();
+
+        buffer.extend_from_slice(&event[..split]);
+        assert!(take_block(&mut buffer).is_none(), "no terminator yet");
+
+        buffer.extend_from_slice(&event[split..]);
+        let block = take_block(&mut buffer).expect("the block is complete now");
+        assert_eq!(block, "data: {\"t\":\"ñ\"}");
+        assert!(take_block(&mut buffer).is_none(), "buffer drained");
     }
 }

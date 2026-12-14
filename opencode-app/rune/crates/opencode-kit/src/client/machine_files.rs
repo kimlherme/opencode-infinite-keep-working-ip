@@ -38,7 +38,7 @@ impl Server {
         if !path.starts_with('/') || path.starts_with("//") {
             return None;
         }
-        Some(format!("{}/{}", self.base.trim_end_matches('/'), path.trim_start_matches('/')))
+        Some([self.base.trim_end_matches('/'), "/", path.trim_start_matches('/')].concat())
     }
 
     /// Requests a signed read URL for machine file `path` so media players can stream range
@@ -84,6 +84,11 @@ impl Server {
     /// Machine file `path`'s bytes.
     pub fn machine_file(&self, path: &str) -> Result<Vec<u8>, WireError> {
         self.get_bytes(&machine_file_route(path))
+    }
+
+    /// Machine file `path`'s bytes up to `limit` bytes (for large binary viewers such as PDFs).
+    pub fn machine_file_with_limit(&self, path: &str, limit: u64) -> Result<Vec<u8>, WireError> {
+        self.get_bytes_with_limit(&machine_file_route(path), limit)
     }
 
     /// Machine folder `path`'s entries: each one's machine path and whether it's a folder.

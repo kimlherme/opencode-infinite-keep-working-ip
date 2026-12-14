@@ -77,9 +77,10 @@ pub fn attachment_mention_labels(
 /// matches `@{query}` (`activeMentionRange`, `interaction.ts`, `opencode#68157`).
 pub fn active_mention_range(edit: &TextEdit, query: &str) -> Option<Range<usize>> {
     let caret = edit.focus.min(edit.text.len());
-    let needle = format!("@{query}");
-    let start = caret.checked_sub(needle.len())?;
-    (edit.text.get(start..caret) == Some(needle.as_str())).then_some(start..caret)
+    // `@` is one byte, so `@{query}` ends at `caret` only when it starts `query.len() + 1` bytes
+    // before it; compare in place instead of formatting a needle on every keystroke.
+    let start = caret.checked_sub(query.len() + 1)?;
+    (edit.text.get(start..caret)?.strip_prefix('@') == Some(query)).then_some(start..caret)
 }
 
 /// Inserts an inline `@<label>` pill for attachment `attachment_id` at `replace_range` (or the
@@ -104,8 +105,8 @@ pub fn insert_attachment_mention(
     let leading_space = before_char.is_some_and(|c| !c.is_whitespace());
     let trailing_space = after_char.is_none_or(|c| !c.is_whitespace());
     let step_existing_space = !trailing_space && matches!(after_char, Some(' ' | '\t'));
-    let pill_id = format!("attachment:{attachment_id}");
-    let content = format!("@{label}");
+    let pill_id = ["attachment:", attachment_id].concat();
+    let content = ["@", label].concat();
     edit.undo_group(|e| {
         if leading_space {
             e.set_selection(start, end);
@@ -129,7 +130,7 @@ pub fn insert_attachment_mention(
 /// Converts any `attachment:<attachment_id>` pills in `edit` back into plain text without moving
 /// the caret (`removeAttachment`, `packages/app/src/composer/editor/actions.ts`, `opencode#68157`).
 pub fn demote_attachment_pills(edit: &mut TextEdit, attachment_id: &str) {
-    let target = format!("attachment:{attachment_id}");
+    let target = ["attachment:", attachment_id].concat();
     if !edit.marks().iter().any(|m| matches!(&m.mark, Mark::Pill(id) if id == &target)) {
         return;
     }
@@ -154,6 +155,9 @@ pub(crate) fn row_icon(p: &Pal, att: Option<&AttachedItem>, fallback_label: &str
     if let Some(att) = att {
         if let Some(px) = &att.preview {
             return el().size(16.0, 16.0).radius(3.0).pixels_fit(px, SurfaceFit::Fill);
+        }
+        if att.mime == opencode_kit::prompt::DIRECTORY_MIME {
+            return icon(rune_theme_opencode::file_icons::folder(&att.filename, false), 16.0).color(p.text);
         }
         if att.mime.starts_with("image/") {
             return icon(&OUTLINE_PHOTO, 14.0).color(p.muted);

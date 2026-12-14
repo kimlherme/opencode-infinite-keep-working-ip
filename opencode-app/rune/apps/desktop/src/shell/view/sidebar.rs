@@ -1,6 +1,8 @@
 use rune::Shadow;
+use rune_kit::headless::split_drag::{
+    self, DragDirection, SplitDragConfig, SplitDragEffect, SplitDragEvent, SplitDragState,
+};
 use rune_kit::shell::TabOrientation;
-use rune_knobs::{Group, Knob};
 
 use super::*;
 use crate::layout_state::{PeekEvent, SidebarPeekState};
@@ -8,6 +10,7 @@ use opencode_i18n::t;
 
 mod auto_sections;
 pub(crate) mod customized;
+mod list_stamp;
 mod menu;
 pub(crate) mod grouping;
 pub(crate) mod pinned_area;
@@ -15,8 +18,10 @@ pub(crate) mod recent;
 pub(crate) mod recent_view;
 pub(crate) mod pins;
 pub(super) mod rows;
-mod sections;
-mod tab_groups;
+use rows::{block_transition, tab_transition};
+pub(crate) mod sections;
+pub(crate) mod selection;
+pub(crate) mod tab_groups;
 pub(crate) mod state;
 
 // ---------------------------------------------------------------------------------------------
@@ -43,18 +48,15 @@ const CORRIDOR: f32 = 15.0;
 
 /// How far in from the window's start the pointer must be for the sidebar to peek. Desktop's
 /// 24 (its 8pt gutter and 16 more) caught passes to the panel's first column.
-pub const PEEK_EDGE: Knob = Knob::new("Peek edge", 2.0, 24.0, 6.0).step(1.0).about("How close to the edge it opens");
+pub const PEEK_EDGE: f32 = 6.0;
 /// How long the pointer rests there first (Desktop's 40 ms).
-pub const PEEK_DELAY: Knob = Knob::new("Peek delay", 0.0, 0.4, 0.08).step(0.01).about("Rest at the edge before it opens");
+pub const PEEK_DELAY: f32 = 0.08;
 /// The slide in's and the slide out's springs, with no bounce (Desktop's 0.18 s both ways).
-pub const PEEK_IN: Knob = Knob::new("Peek in", 0.08, 0.4, 0.18).step(0.01).about("Slide-in spring duration");
-pub const PEEK_OUT: Knob = Knob::new("Peek out", 0.06, 0.4, 0.13).step(0.01).about("Slide-out spring duration");
+pub const PEEK_IN: f32 = 0.18;
+pub const PEEK_OUT: f32 = 0.13;
 /// The shadow along the peek's end edge: its strength, and the soft layer's blur.
-pub const PEEK_SHADOW: Knob = Knob::new("Peek shadow", 0.0, 3.0, 1.8).step(0.05).about("Strength of the edge shadow");
-pub const PEEK_SHADOW_BLUR: Knob = Knob::new("Peek shadow blur", 0.0, 64.0, 28.0).step(1.0).about("How far the soft shadow spreads");
-pub const PEEK_KNOBS: Group = Group::new("Sidebar peek", "window", &[PEEK_EDGE, PEEK_DELAY, PEEK_IN, PEEK_OUT, PEEK_SHADOW, PEEK_SHADOW_BLUR]);
-
-rune_register::register!(crate::knobs::GROUP_LIST: Group = [PEEK_KNOBS]);
+pub const PEEK_SHADOW: f32 = 1.8;
+pub const PEEK_SHADOW_BLUR: f32 = 28.0;
 
 /// Home, Search sessions and New session (`data-titlebar-tab-action`): 28pt rows, `px-2 gap-2`,
 /// faint until hovered or pressed, their keys as keycap chips at the row's end on hover or
@@ -123,7 +125,8 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
     if !s.shows_sidebar() {
         return aside.w(GAP_ROOM).clip_soft(0.0);
     }
-    let (w, open, peek, k) = (*s.sidebar_w, *s.sidebar_open, s.peek_state(), &s.diag.knobs);
+    let dragging = matches!(*s.gestures.sidebar_drag, Resize::Dragging(_));
+    let (w, open, peek) = (effective_w(s), *s.sidebar_open, s.peek_state());
     let peek_shown = peek.shown();
     let reduced = *s.appearance_state.reduced_motion;
     // Past the window's start: closed, or a peek sliding away. Under Reduce Motion a peek fades
@@ -135,8 +138,8 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
     let surface = w + if peek_shown { GAP_ROOM } else { 0.0 };
     let x = if away && !(reduced && peek_shown) { if rtl { surface } else { -surface } } else { 0.0 };
     let slide = match peek {
-        SidebarPeekState::Leaving { .. } => Spring::new(k.get(&PEEK_OUT), 0.0),
-        _ if peek_shown => Spring::new(k.get(&PEEK_IN), 0.0),
+        SidebarPeekState::Leaving { .. } => Spring::new(PEEK_OUT, 0.0),
+        _ if peek_shown => Spring::new(PEEK_IN, 0.0),
         _ => SIDEBAR_SPRING,
     };
     // Docked collapse/expand dims the sidebar into `p.bg_deep` with a leaf scrim instead of
@@ -175,22 +178,32 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
         .opacity_motion(inner_fade)
         .child(body)
         .child(dim);
-    // Lifted off the panel along its end edge while it's out; the shadow fades as it slides
-    // away or docks, so none lingers along the window's edge.
-    let lift = if peek.open() { k.get(&PEEK_SHADOW) } else { 0.0 };
-    let tint = |c: Color| c.alpha((c.a * lift).min(1.0));
-    let blur = k.get(&PEEK_SHADOW_BLUR);
-    inner = inner
-        // The shadow falls over the chat, on the side away from the window's edge.
-        .box_shadow(Shadow { x: if rtl { -blur / 3.0 } else { blur / 3.0 }, blur, color: tint(p.shadow), ..Shadow::default() })
-        .box_shadow(Shadow { x: if rtl { -1.0 } else { 1.0 }, blur: 4.0, color: tint(p.shadow), ..Shadow::default() })
-        .box_shadow(Shadow { color: tint(p.floating[2].color), ..p.floating[2] });
+    // Lifted off the panel along its end edge while peeking; omit the shadows while docked
+    // (`lift == 0.0`) so `VisualRare::shadows` stays unallocated across docked toggles while
+    // Rune's staying/retreating shadow tracks fade them in on peek and out on leave/dock.
+    let lift = if peek.open() { PEEK_SHADOW } else { 0.0 };
+    if lift > 0.0 {
+        let tint = |c: Color| c.alpha((c.a * lift).min(1.0));
+        let blur = PEEK_SHADOW_BLUR;
+        inner = inner
+            // The shadow falls over the chat, on the side away from the window's edge.
+            .box_shadow(Shadow { x: if rtl { -blur / 3.0 } else { blur / 3.0 }, blur, color: tint(p.shadow), ..Shadow::default() })
+            .box_shadow(Shadow { x: if rtl { -1.0 } else { 1.0 }, blur: 4.0, color: tint(p.shadow), ..Shadow::default() })
+            .box_shadow(Shadow { color: tint(p.floating[2].color), ..p.floating[2] });
+    }
     // Out of sight it's out of reach: no Tab stops past the window's edge, nothing a reader
     // reads as on screen (Desktop's `guardClosingFocus` hides the closed panel the same way).
     if away && !peek_shown {
         inner = inner.inert().a11y_hidden();
     }
-    let aside = aside.w(if open { w } else { 0.0 } + GAP_ROOM);
+    let mut aside = aside.w(if open { w } else { 0.0 } + GAP_ROOM);
+    if open && dragging {
+        let lv = s.kernel.slots.untracked(&SIDEBAR_LIVE);
+        lv.aside_w.snap(w + GAP_ROOM);
+        lv.inner_w.snap(surface);
+        inner = inner.live_width(&lv.inner_w);
+        aside = aside.live_width(&lv.aside_w);
+    }
     if peek_shown {
         // Over the panel, which comes after it; the aside's clip would hide it.
         aside.child(inner.raise())
@@ -202,10 +215,80 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
 /// How far the aside reaches past the sidebar into the gap before the panel (`--shell-inline-inset`).
 const GAP_ROOM: f32 = 8.0;
 
+/// Per-window `Live` bindings for dragging the left sidebar divider via `El::live_width` +
+/// `Tx::live_only()` with zero `view()` calls or commits on steady 1 px drag frames.
+pub(crate) struct SidebarLive {
+    /// Untracked drag state machine (`current` updates per pixel without bumping tracked
+    /// `sidebar_drag`, which stores only the coarse `Resize` phase and drag-start anchor).
+    pub(crate) drag: std::cell::Cell<SplitDragState>,
+    /// `sidebar` aside width (`w + GAP_ROOM`).
+    pub(crate) aside_w: rune::Live<f32>,
+    /// `sidebar-inner` surface width (`w + peek_gap`).
+    pub(crate) inner_w: rune::Live<f32>,
+    /// `peek-corridor` width (`w + peek_gap + CORRIDOR`).
+    pub(crate) corridor_w: rune::Live<f32>,
+    /// `sidebar-toggle` horizontal offset relative to `from` when `chrome().sidebar_header()`.
+    pub(crate) toggle_offset: rune::Live<[f32; 2]>,
+    /// Right-pinned `bottom-dock-wrap` / `server_cover` width (`laid_w - w`) while dragging.
+    pub(crate) bottom_dock_w: rune::Live<f32>,
+}
+
+impl Default for SidebarLive {
+    fn default() -> Self {
+        Self {
+            drag: std::cell::Cell::new(SplitDragState::Idle),
+            aside_w: rune::Live::new(SIDEBAR_W + GAP_ROOM),
+            inner_w: rune::Live::new(SIDEBAR_W),
+            corridor_w: rune::Live::new(SIDEBAR_W + CORRIDOR),
+            toggle_offset: rune::Live::new([0.0, 0.0]),
+            bottom_dock_w: rune::Live::new(0.0),
+        }
+    }
+}
+
+/// Kernel slot owning this window's live sidebar resize handles (keeps `App` field count flat).
+pub(crate) static SIDEBAR_LIVE: opencode_kernel::Slot<SidebarLive> = opencode_kernel::Slot::new();
+
+/// Effective sidebar width: active interior-mutable drag width while dragging, else `*s.sidebar_w`.
+pub(crate) fn effective_w(s: &App) -> f32 {
+    let base = *s.sidebar_w;
+    if matches!(rune::Tracked::untracked(&s.gestures.sidebar_drag), Resize::Dragging(_))
+        && let Some(w) = s.kernel.slots.untracked(&SIDEBAR_LIVE).drag.get().current_value()
+    {
+        return w;
+    }
+    base
+}
+
 /// A floating mount covers the panel gutter as additional end padding
 /// (`shell/shell.tsx`, `sidebar-peek.css`, 9b57cc05cb). Rows stay docked in place.
 fn surface_width(s: &App) -> f32 {
-    *s.sidebar_w + if s.peek_state().shown() { GAP_ROOM } else { 0.0 }
+    effective_w(s) + if s.peek_state().shown() { GAP_ROOM } else { 0.0 }
+}
+
+/// Narrow untracked `SessionInfo` stamp for the active sidebar surface: tab-only modes hash
+/// `sessions_lineage_version` plus open tabs (and pins when mounted), and list surfaces hash a
+/// cached `(sessions_lineage_version, visible_row_digest)` with relative-age-bucketed `updated`
+/// timestamps so same-order streaming ticks on an already-top session never rebuild the sidebar.
+fn sidebar_sessions_stamp(s: &App) -> (u8, u64, u64) {
+    if !s.shows_sidebar() {
+        return (0, 0, 0);
+    }
+    use crate::tabs::actions::NavSurface;
+    match s.nav_surface() {
+        NavSurface::Narrow
+        | NavSurface::PlainTabs
+        | NavSurface::Sections
+        | NavSurface::TabGroups => (1, super::tab_strip::open_tabs_sessions_stamp(s, false), 0),
+        NavSurface::ConsolidatedTabs
+        | NavSurface::ConsolidatedSections
+        | NavSurface::NewNavTabs => (2, super::tab_strip::open_tabs_sessions_stamp(s, true), 0),
+        surface @ (NavSurface::Inbox
+        | NavSurface::Customize
+        | NavSurface::Recent
+        | NavSurface::ConsolidatedList
+        | NavSurface::NewNavSessions) => list_stamp::stamp(s, surface),
+    }
 }
 
 /// Untracked inputs shared by every sidebar cache boundary. Nested regions propagate
@@ -218,6 +301,8 @@ pub(super) fn region_inputs(s: &App, p: &Pal) -> impl std::hash::Hash {
         crate::plugin_host::sidebar_surfaces_version(s, chrome().layout != crate::layout_state::TabLayout::Horizontal),
         crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:sidebar.header:", "slot:sidebar.section:", "titlebar:"]),
         crate::keymap::overrides::version(),
+        sidebar_sessions_stamp(s),
+        super::inbox::restore_stamp(s),
         (
             crate::servers::version(),
             crate::servers::health::version(),
@@ -245,11 +330,28 @@ fn contents_region(s: &App, p: &Pal, top: f32, peek_shown: bool) -> El {
 /// share it, Home, Search sessions and New session, then the tabs (or the inbox).
 fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash::Hash) -> El {
     let chrome = chrome();
-    let home = s.route == Route::Home && !s.settings_open();
-    let new = || action_row(p, "new", &ic::EDIT, t!("command.session.new"), crate::keymap::Bind::TabNew.keycaps(), false)
-        .matched(super::titlebar::NAV_NEW).matched_crop().motion(GLIDE)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_session(tx))
-        .on_secondary_press(|s: &mut App, press, tx| crate::recently_closed::open(s, press, tx));
+    let show_actions = s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions;
+    let actions_el = show_actions.then(|| {
+        let settings_open = s.settings_open();
+        let home = s.route == Route::Home && !settings_open;
+        let automations_open = *s.route == Route::Automations && !settings_open;
+        let nav_proto = s.settings.navigation_prototype();
+        let proj_nav = s.project_navigation();
+        let actions_inputs = (
+            (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
+            opencode_i18n::locale().id(),
+            session_view::scroller::device_scale().to_bits(),
+            crate::keymap::overrides::version(),
+            (home, automations_open, settings_open, nav_proto, proj_nav),
+        );
+        rune::region_with("sidebar-actions", actions_inputs, || {
+            col()
+                .key("sidebar-actions")
+                .w_full()
+                .gap(3.0)
+                .children(actions(p, home, automations_open, settings_open, nav_proto, proj_nav))
+        })
+    });
     let header_slots = crate::plugin_host::sidebar_header_slots(s, p);
     let has_native_header = chrome.sidebar_header();
     let header_in_row = has_native_header && !header_slots.is_empty();
@@ -303,14 +405,12 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .center_y()
                 .children(header_slots_iter.take().unwrap_or_default())
         }))
-        .children((s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions).then(|| {
-            col().key("actions").w_full().gap(3.0).children(actions(s, p, home, new))
-        }))
+        .children(actions_el)
         .children({
             let sections = crate::plugin_host::sidebar_section_slots(s, p);
             (!sections.is_empty()).then(|| col().key("plugin-sidebar-sections").w_full().mt(10.0).gap(8.0).children(sections))
         })
-        .children((s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions).then(|| {
+        .children(show_actions.then(|| {
             if crate::tabs::groups::on(s) { tab_groups::controls(s, p) } else { el().key("tabs-gap").w_full().h(16.0) }
         }))
         // The history header reads sidebar_w to decide which buttons fit. Its resize must
@@ -320,46 +420,51 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
             // crossfade and different scrollers never share a node or scroll offset.
             col().key("sidebar-list").w_full().grow(1.0).shrink().min_h(0.0).child(list(s, p))
         }))
+        .children(selection::bar(s, p))
         .children(crate::plugin_host::sidebar_items(s, p))
 }
 
 /// Home, Search sessions and New session; Customize trades Home for Settings at the end;
 /// Consolidated lists New session, Sessions and Settings (`titlebar.tsx`, #64668).
-fn actions(s: &App, p: &Pal, home: bool, new: impl Fn() -> El) -> Vec<El> {
+fn actions(p: &Pal, home: bool, automations_open: bool, settings_open: bool, nav_proto: bool, proj_nav: bool) -> Vec<El> {
+    let new = || action_row(p, "new", &ic::EDIT, t!("command.session.new"), crate::keymap::Bind::TabNew.keycaps(), false)
+        .matched(super::titlebar::NAV_NEW).matched_crop().motion(GLIDE)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx))
+        .on_secondary_press(|s: &mut App, press, tx| crate::recently_closed::open(s, press, tx));
     let home_row = || {
-        let (label, glyph) = pinned_area::home_label(s);
-        action_row(p, "home", glyph, label, crate::keymap::Bind::Home.keycaps(), home)
+        let label = if nav_proto { t!("sidebar.sessions") } else { t!("home.title") };
+        action_row(p, "home", &pinned_area::SESSIONS_STACK, label, crate::keymap::Bind::Home.keycaps(), home)
             .matched(super::titlebar::NAV_HOME).matched_crop().motion(GLIDE)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+            .on_press(|s: &mut App, tx: &mut Tx| {
                 s.toggle_home(tx);
             })
     };
     let search = || {
         action_row(p, "search", &ic::MAGNIFYING_GLASS, t!("command.session.search"), crate::keymap::Bind::SessionSearch.keycaps(), false)
             .matched(super::titlebar::NAV_SEARCH).matched_crop().motion(GLIDE)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| {
+            .on_press(|s: &mut App, tx: &mut Tx| {
                 s.close_settings();
                 s.open_session_search(tx)
             })
     };
     let settings = || {
-        action_row(p, "sidebar-settings", &ic::SETTINGS_GEAR, t!("sidebar.settings"), crate::keymap::Bind::Settings.keycaps(), s.settings_open())
-            .on_press_tx(|s: &mut App, tx| s.toggle_settings(tx))
+        action_row(p, "sidebar-settings", &ic::SETTINGS_GEAR, t!("sidebar.settings"), crate::keymap::Bind::Settings.keycaps(), settings_open)
+            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_settings(tx))
     };
-    let automations_open = *s.route == Route::Automations && !s.settings_open();
     // No active count on the Automations sidebar item (`packages/app/src/shell/titlebar/titlebar.tsx:535`, `opencode#67187`).
     let automations = || {
         action_row(p, "vertical-tabs-automations", &crate::automations::CLOCK, t!("automations.title"), vec![], automations_open)
             .matched(super::titlebar::NAV_AUTOMATIONS).matched_crop().motion(GLIDE)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx))
+            .on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx))
     };
     let mut out = Vec::with_capacity(4);
-    if s.settings.navigation_prototype() {
+    if nav_proto {
         out.push(new());
         out.push(home_row());
         out.push(automations());
         out.push(settings());
-    } else if s.project_navigation() {
+    } else if proj_nav {
         out.push(new());
         out.push(search());
         out.push(automations());
@@ -409,20 +514,26 @@ pub(crate) fn peek(s: &App) -> Vec<El> {
     let edge = el()
         .key("peek-edge")
         .pin(Some(0.0), Some(chrome.top() + EDGE_TOP), None, Some(0.0))
-        .w(s.diag.knobs.get(&PEEK_EDGE))
+        .w(PEEK_EDGE)
         .on_hover_change(|s: &mut App, inside, tx: &mut Tx| {
             tx.live_only();
             let can_peek = !*s.sidebar_open && can_peek(s);
             s.queue_peek(PeekEvent::Edge { inside, can_peek, held: held(s) }, tx);
         });
-    let corridor = el()
+    let corridor_w = surface_width(s) + CORRIDOR;
+    let mut corridor = el()
         .key("peek-corridor")
         .pin(Some(0.0), Some(chrome.row_h), None, Some(0.0))
-        .w(surface_width(s) + CORRIDOR)
+        .w(corridor_w)
         .on_hover_change(|s: &mut App, inside, tx: &mut Tx| {
             tx.live_only();
             s.queue_peek(PeekEvent::Corridor { inside, held: held(s) }, tx);
         });
+    if *s.sidebar_open && matches!(*s.gestures.sidebar_drag, Resize::Dragging(_)) {
+        let lv = s.kernel.slots.untracked(&SIDEBAR_LIVE);
+        lv.corridor_w.snap(corridor_w);
+        corridor = corridor.live_width(&lv.corridor_w);
+    }
     vec![edge, corridor]
 }
 
@@ -440,73 +551,182 @@ fn can_peek(s: &App) -> bool {
         && !crate::tabs::sections::state(s).drag.is_gesture()
         && matches!(*s.gestures.sidebar_drag, Resize::Idle)
         && s.kernel.slots.get(&crate::session_menu::MENUS).confirming().is_none()
+        && !selection::confirming_delete(s)
 }
 
-/// `packages/ui/src/components/resize-handle-machine.ts`. Rune owns pointer capture
-/// and disposal; this fixed-width sidebar has no collapse threshold.
+/// Coarse tracked drag phase paired with untracked `SIDEBAR_LIVE.drag: Cell<SplitDragState>`
+/// (`packages/ui/src/components/resize-handle-machine.ts`). Fixed-width; no collapse threshold.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Resize { #[default] Idle, Pressed(f32), Dragging(f32) }
 
-enum ResizeEvent { Press(f32), Move(f32), Release, Cancel }
-
-fn resize_step(state: &mut Resize, event: ResizeEvent) -> Option<f32> {
-    match (*state, event) {
-        (Resize::Idle, ResizeEvent::Press(w)) => *state = Resize::Pressed(w),
-        (Resize::Pressed(from) | Resize::Dragging(from), ResizeEvent::Move(dx)) if dx != 0.0 || matches!(*state, Resize::Dragging(_)) => {
-            *state = Resize::Dragging(from);
-            return Some((from + dx).clamp(SIDEBAR_MIN, SIDEBAR_MAX));
+impl Resize {
+    const fn from_drag(state: SplitDragState) -> Self {
+        match state {
+            SplitDragState::Idle => Self::Idle,
+            SplitDragState::Pressed { initial_value, .. } => Self::Pressed(initial_value),
+            SplitDragState::Dragging { initial_value, .. } => Self::Dragging(initial_value),
         }
-        (Resize::Dragging(from), ResizeEvent::Cancel) => { *state = Resize::Idle; return Some(from); }
-        (_, ResizeEvent::Cancel | ResizeEvent::Release) => *state = Resize::Idle,
-        _ => {}
     }
-    None
+}
+
+fn sidebar_direction() -> DragDirection {
+    DragDirection::from_reversed(opencode_i18n::direction() == opencode_i18n::Direction::Rtl)
+}
+
+fn snap_sidebar_live(s: &App, width: f32, drag_from: Option<f32>) {
+    let lv = s.kernel.slots.untracked(&SIDEBAR_LIVE);
+    let peek_gap = if s.peek_state().shown() { GAP_ROOM } else { 0.0 };
+    lv.aside_w.snap(width + GAP_ROOM);
+    lv.inner_w.snap(width + peek_gap);
+    lv.corridor_w.snap(width + peek_gap + CORRIDOR);
+    let dx = drag_from.map_or(0.0, |from| sidebar_direction().apply(width - from));
+    lv.toggle_offset.snap([dx, 0.0]);
+    let laid_w = s.kernel.slots.untracked(&crate::panels::SIDE).laid_w.get();
+    if laid_w > 0.0 {
+        lv.bottom_dock_w.snap((laid_w - width).max(0.0));
+    }
 }
 
 /// The full 8pt draggable edge, invisible at rest, hovered, and pressed (#64219).
-pub(super) fn resize_handle(w: f32) -> El {
+pub(super) fn resize_handle(s: &App, w: f32) -> El {
+    // Hold the invisible captured handle at its drag-start `x` while `live_width` drives layout
+    // under `Tx::live_only()` so debug `live_only` checks see matching rects; snaps exact on `Up`.
+    let anchor_w = match *s.gestures.sidebar_drag {
+        Resize::Dragging(from) => from,
+        _ => w,
+    };
     el().key("sidebar-resize")
         // Below a titlebar row, which moves the window instead.
-        .absolute(w, chrome().row_h)
+        .absolute(anchor_w, chrome().row_h)
         .w(8.0)
         .h_full()
         .cursor(Cursor::ResizeColumn)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            let prev_w = *rune::Tracked::untracked(&s.sidebar_w);
+            let stored_w = *rune::Tracked::untracked(&s.sidebar_w);
             let prev_drag = *rune::Tracked::untracked(&s.gestures.sidebar_drag);
+            let prev_state = s.kernel.slots.untracked(&SIDEBAR_LIVE).drag.get();
+            // Dragging toward the chat widens it: right, or left in a right-to-left window.
+            let cfg = SplitDragConfig::points().direction(sidebar_direction()).epsilon(0.0);
             let event = match d.phase {
-                Phase::Down => ResizeEvent::Press(prev_w),
-                Phase::Move => {
-                    // Dragging toward the chat widens it: right, or left in a right-to-left window.
-                    let dx = if opencode_i18n::direction() == opencode_i18n::Direction::Rtl { -d.dx } else { d.dx };
-                    ResizeEvent::Move(dx)
-                }
-                Phase::Up if d.cancelled() => ResizeEvent::Cancel,
-                Phase::Up => ResizeEvent::Release,
+                Phase::Down => SplitDragEvent::press(0.0, stored_w, SIDEBAR_MIN, SIDEBAR_MAX),
+                Phase::Move => SplitDragEvent::Moved { position: d.dx },
+                Phase::Up if d.cancelled() => SplitDragEvent::Cancel,
+                Phase::Up => SplitDragEvent::Release,
             };
-            let mut next_drag = prev_drag;
-            let next_w = resize_step(&mut next_drag, event).filter(|w| w.to_bits() != prev_w.to_bits());
+            let mut next_state = prev_state;
+            let effects = split_drag::step(&mut next_state, event, &cfg);
+            let next_drag = Resize::from_drag(next_state);
             let drag_changed = next_drag != prev_drag;
-            if !drag_changed && next_w.is_none() {
-                return tx.live_only();
+            match d.phase {
+                Phase::Down => {
+                    s.kernel.slots.untracked(&SIDEBAR_LIVE).drag.set(next_state);
+                    if !drag_changed {
+                        return tx.live_only();
+                    }
+                    *s.gestures.sidebar_drag = next_drag;
+                    tx.instant();
+                }
+                Phase::Move => {
+                    let next_w = effects.live();
+                    if !drag_changed && next_w.is_none() {
+                        return tx.live_only();
+                    }
+                    let width = next_w.or_else(|| next_state.current_value()).unwrap_or(stored_w);
+                    let drag_from = match next_drag { Resize::Dragging(from) => Some(from), _ => None };
+                    let on_session = s.active_session_id().is_some() && !s.settings_open();
+                    let side_shown = on_session && s.side_open();
+                    let laid_w = s.kernel.slots.untracked(&crate::panels::SIDE).laid_w.get();
+                    let prev_side_w = if side_shown { s.side_width(laid_w) } else { 0.0 };
+                    s.kernel.slots.untracked(&SIDEBAR_LIVE).drag.set(next_state);
+                    snap_sidebar_live(s, width, drag_from);
+                    if drag_changed {
+                        *s.gestures.sidebar_drag = next_drag;
+                        if side_shown {
+                            let next_side_w = s.side_width(laid_w);
+                            let side = s.kernel.slots.untracked(&crate::panels::SIDE);
+                            side.live_size.side_w.snap(next_side_w);
+                            side.live_size.side_slot_w.snap(next_side_w + 8.0);
+                        }
+                        return tx.instant();
+                    }
+                    let open_shown = *rune::Tracked::untracked(&s.sidebar_open) && s.shows_sidebar();
+                    let mut need_commit = !open_shown;
+                    if side_shown {
+                        let next_side_w = s.side_width(laid_w);
+                        let side = s.kernel.slots.untracked(&crate::panels::SIDE);
+                        side.live_size.side_w.snap(next_side_w);
+                        side.live_size.side_slot_w.snap(next_side_w + 8.0);
+                        if prev_side_w.to_bits() != next_side_w.to_bits() {
+                            let threshold = prev_side_w < 96.0 || next_side_w < 96.0 || !crate::panels::view::toggle_in_strip(s);
+                            let bucket = (crate::plugin_host::ui::panels::needs_drag_bucket_commits(s, crate::panels::SessionPane::Side)
+                                || crate::plugin_host::ui::panels::needs_drag_bucket_commits(s, crate::panels::SessionPane::Split))
+                                && crate::panels::width::drag_bucket_crossed(&side.body_drag_w, next_side_w);
+                            need_commit |= threshold || bucket;
+                        }
+                    }
+                    if !need_commit && !side_shown && crate::plugin_host::ui::panels::has_side_width_dep(s) {
+                        let plugins = rune::Tracked::untracked(&s.plugins);
+                        let next_side_w = s.side_width(laid_w);
+                        need_commit |= crate::panels::width::drag_bucket_crossed(&plugins.drag_side_width, next_side_w);
+                    }
+                    if !need_commit && on_session && s.bottom_open() && s.bottom_has_candidate() {
+                        let compact_bottom = crate::panels::width::active_compact_in_pane(
+                            s,
+                            crate::panels::SessionPane::Bottom,
+                        )
+                        .is_some();
+                        let side = s.kernel.slots.untracked(&crate::panels::SIDE);
+                        let pane_w = laid_w - width - 16.0;
+                        need_commit |= compact_bottom
+                            || (crate::plugin_host::ui::panels::needs_drag_bucket_commits(
+                                s,
+                                crate::panels::SessionPane::Bottom,
+                            ) && crate::panels::width::drag_bucket_crossed(&side.bottom_drag_w, pane_w));
+                    }
+                    if need_commit { tx.instant(); } else { tx.live_only(); }
+                }
+                Phase::Up => {
+                    s.kernel.slots.untracked(&SIDEBAR_LIVE).drag.set(next_state);
+                    let final_w = match effects.effect {
+                        Some(SplitDragEffect::Cancel { restore, .. }) if prev_state.is_dragging() => restore,
+                        Some(SplitDragEffect::Commit { value, .. }) if prev_state.is_dragging() => value,
+                        _ => stored_w,
+                    };
+                    let w_changed = final_w.to_bits() != stored_w.to_bits();
+                    if !drag_changed && !w_changed {
+                        return tx.live_only();
+                    }
+                    if drag_changed {
+                        *s.gestures.sidebar_drag = next_drag;
+                    }
+                    if w_changed {
+                        *s.sidebar_w = final_w;
+                    }
+                    snap_sidebar_live(s, final_w, None);
+                    if s.active_session_id().is_some() && !s.settings_open() && s.side_open() {
+                        let laid_w = s.kernel.slots.untracked(&crate::panels::SIDE).laid_w.get();
+                        let next_side_w = s.side_width(laid_w);
+                        let side = s.kernel.slots.untracked(&crate::panels::SIDE);
+                        side.live_size.side_w.snap(next_side_w);
+                        side.live_size.side_slot_w.snap(next_side_w + 8.0);
+                    }
+                    tx.instant();
+                }
             }
-            if drag_changed {
-                *s.gestures.sidebar_drag = next_drag;
-            }
-            if let Some(width) = next_w {
-                *s.sidebar_w = width;
-            }
-            tx.instant();
         })
 }
 
-/// The sidebar toggle (`SidebarToggle`, ghost-muted large): the open glyph or the closed one,
-/// with the unread badge while the closed sidebar hides an unread tab. A press docks or closes
-/// the sidebar; resting on it never peeks.
-pub(super) fn toggle_button(s: &App, p: &Pal, open: bool) -> El {
+/// The sidebar toggle (`packages/app/src/shell/sidebar-toggle.tsx:121-139` `SidebarToggle`):
+/// stationary titlebar toggles (`handoff == false`, `titlebar.tsx:810`, `sidebar-toggle.tsx:130-138`)
+/// swap glyphs immediately with a `bg_deep` unread ring so `titlebar` stays static across
+/// `SIDEBAR_SPRING` frames; the travelling toggle (`handoff == true`, `sidebar-toggle.tsx:121-128`)
+/// crossfades the icons and keeps its `bg_base` unread ring inside the fading outline layer.
+pub(super) fn toggle_button(s: &App, p: &Pal, open: bool, handoff: bool) -> El {
     let current = s.current_tab();
     let unread = !open && s.tabs.iter().any(|t| s.tab_visible(t) && Some(t.uid()) != current && matches!(s.tab_status_of(t), Some(TabStatus::Unread | TabStatus::Failed)));
-    let mut b = el()
+    let ring = 7.0 + 3.0;
+    let badge = |x, y, fill| el().key("unread").absolute(x, y).size(ring, ring).radius(ring / 2.0).fill(fill).center().child(el().size(7.0, 7.0).radius(3.5).fill(p.bg_accent));
+    let b = el()
         .key("sidebar-toggle")
         .role("button")
         .label(if unread { t!("command.sidebar.toggle.unread") } else { t!("command.sidebar.toggle") })
@@ -518,26 +738,43 @@ pub(super) fn toggle_button(s: &App, p: &Pal, open: bool) -> El {
         .hover(p.hover)
         .press(p.pressed)
         .hover_motion(INSTANT, INSTANT)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             s.toggle_sidebar(tx);
-        })
-        .child(icon(&ic::LAYOUT_LEFT_FULL, 16.0).color(p.icon_muted).mirror_in_rtl().absolute(6.0, 6.0).opacity(if open { 1.0 } else { 0.0 }).opacity_motion(SIDEBAR_SPRING))
-        .child(icon(&ic::LAYOUT_LEFT, 16.0).color(p.icon_muted).mirror_in_rtl().absolute(6.0, 6.0).opacity(if open { 0.0 } else { 1.0 }).opacity_motion(SIDEBAR_SPRING));
-    if unread {
-        // `UnreadBadge`: a 7pt accent dot on the glyph's corner in a 1.5pt ring of the ground.
-        let ring = 7.0 + 3.0;
-        b = b.child(el().key("unread").absolute(6.0 + 16.0 - ring / 2.0 - 1.0, 6.0 - ring / 2.0 + 1.0).size(ring, ring).radius(ring / 2.0).fill(p.bg_deep).center().child(el().size(7.0, 7.0).radius(3.5).fill(p.bg_accent)));
+        });
+    if handoff {
+        let outline = el()
+            .key("outline")
+            .absolute(6.0, 6.0)
+            .size(16.0, 16.0)
+            .opacity(if open { 0.0 } else { 1.0 })
+            .opacity_motion(SIDEBAR_SPRING)
+            .child(icon(&ic::LAYOUT_LEFT, 16.0).color(p.icon_muted).mirror_in_rtl())
+            .children(unread.then(|| badge(16.0 - ring / 2.0 - 1.0, -ring / 2.0 + 1.0, p.bg_base)));
+        b.child(icon(&ic::LAYOUT_LEFT_FULL, 16.0).color(p.icon_muted).mirror_in_rtl().absolute(6.0, 6.0).opacity(if open { 1.0 } else { 0.0 }).opacity_motion(SIDEBAR_SPRING))
+            .child(outline)
+    } else {
+        b.child(icon(if open { &ic::LAYOUT_LEFT_FULL } else { &ic::LAYOUT_LEFT }, 16.0).color(p.icon_muted).mirror_in_rtl().absolute(6.0, 6.0))
+            .children(unread.then(|| badge(6.0 + 16.0 - ring / 2.0 - 1.0, 6.0 - ring / 2.0 + 1.0, p.bg_deep).transition(rune::Transition::none())))
     }
-    b
 }
 
 /// One toggle that reads as the header's and the collapsed one: it rides the sidebar's edge
 /// to the collapsed spot past the traffic lights while its glyph turns (`sidebar-toggle.tsx`).
 pub(super) fn sidebar_toggle(s: &App, p: &Pal, open: bool, w: f32) -> El {
-    let (x, y) = chrome().toggle_at(open, w);
-    let toggle = toggle_button(s, p, open).absolute(x, y).motion(SIDEBAR_SPRING);
+    let drag = *s.gestures.sidebar_drag;
+    let mut toggle = if open && let Resize::Dragging(from) = drag {
+        let (x, y) = chrome().toggle_at(open, from);
+        let dx = sidebar_direction().apply(w - from);
+        let lv = s.kernel.slots.untracked(&SIDEBAR_LIVE);
+        lv.toggle_offset.snap([dx, 0.0]);
+        toggle_button(s, p, open, true).absolute(x, y).live_offset(&lv.toggle_offset).motion(SIDEBAR_SPRING)
+    } else {
+        let (x, y) = chrome().toggle_at(open, w);
+        toggle_button(s, p, open, true).absolute(x, y).motion(SIDEBAR_SPRING)
+    };
     // Above a peek, which is raised over the panel.
-    if s.peek_state().shown() { toggle.raise() } else { toggle }
+    if s.peek_state().shown() { toggle = toggle.raise(); }
+    toggle
 }
 
 /// Room the session header keeps for the collapsed toggle.

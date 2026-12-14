@@ -5,10 +5,14 @@
 //! Rust strings must hold valid Unicode scalar values (UTF-8).
 //!
 //! [`from_slice`] and [`from_str`] avoid any extra work or allocation on valid JSON: they run
-//! `serde_json` first and only scan for lone surrogate escapes when parsing fails. Each unpaired
-//! escape inside a quoted RFC 8259 string is replaced in place with `\ufffd` (U+FFFD, same 6-byte
-//! length so byte offsets and line/column numbers stay intact) and parsing is retried. When no
-//! unpaired surrogate escape is found, the original `serde_json::Error` is returned unchanged.
+//! `serde_json` first and only scan for lone surrogate escapes when parsing fails.
+//! [`parse_utf8_with`] (used when borrowing raw `&str` / `&RawValue` slices that `serde_json`
+//! skips without validating `\uXXXX` escapes) runs [`sanitize_lone_surrogates`] up front, using a
+//! fast linear byte check for `\ud` / `\uD` so clean buffers allocate nothing and parse once.
+//! Each unpaired escape inside a quoted RFC 8259 string is replaced in place with `\ufffd`
+//! (U+FFFD, same 6-byte length so byte offsets and line/column numbers stay intact).
+
+use std::borrow::Cow;
 
 use serde::de::DeserializeOwned;
 
@@ -42,6 +46,36 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error>
             None => Err(first_err),
         },
     }
+}
+
+/// Decodes UTF-8 JSON `bytes` through `parse` (allowing zero-copy `&str` / `&RawValue`
+/// borrowing). Sanitizes any unpaired `\uD800`–`\uDFFF` escapes up front so raw JSON sub-slices
+/// retained inside [`crate::model::ToolPayload`] never fail later summary or `Value` scans.
+pub fn parse_utf8_with<T>(
+    bytes: &[u8],
+    mut parse: impl FnMut(&str) -> Result<T, serde_json::Error>,
+) -> Result<T, serde_json::Error> {
+    if let Some(sanitized) = sanitize_lone_surrogates(bytes) {
+        let clean = std::str::from_utf8(&sanitized).map_err(serde::de::Error::custom)?;
+        return parse(clean);
+    }
+    let text = std::str::from_utf8(bytes).map_err(serde::de::Error::custom)?;
+    parse(text)
+}
+/// Fast-path precheck: every UTF-16 surrogate escape (`\uD800`–`\uDFFF`) begins with `\ud` or
+/// `\uD`. Advancing by 1 byte after each `\` ensures an escaped backslash before `\ud800`
+/// (`"\\\ud800"`) is never missed while skipping buffers with no `\ud`/`\uD` in one SIMD pass.
+fn may_contain_surrogate_escape(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some(pos) = rest.iter().position(|&b| b == b'\\') {
+        if let Some(&[b'u', hi]) = rest.get(pos + 1..pos + 3)
+            && matches!(hi, b'd' | b'D')
+        {
+            return true;
+        }
+        rest = &rest[pos + 1..];
+    }
+    false
 }
 
 /// Parses a 6-byte `\uXXXX` escape starting at `bytes[pos]` into its UTF-16 code unit.
@@ -78,6 +112,9 @@ fn is_low_surrogate(code: u16) -> bool {
 /// they never collide with `"`, `\`, `u`, or ASCII hex digits. Returns `None` without allocating
 /// when no unpaired surrogate escape is present.
 fn sanitize_lone_surrogates(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !may_contain_surrogate_escape(bytes) {
+        return None;
+    }
     let mut out: Option<Vec<u8>> = None;
     let mut state = ScanState::Outside;
     let mut i = 0;
@@ -141,4 +178,51 @@ fn sanitize_lone_surrogates(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 
     out
+}
+
+/// Replaces unpaired UTF-16 surrogate escapes inside JSON strings in `text` with `\ufffd`.
+/// Returns `Cow::Borrowed(text)` with zero allocation on clean JSON (the common case).
+pub(crate) fn sanitize_str(text: &str) -> Cow<'_, str> {
+    match sanitize_lone_surrogates(text.as_bytes()) {
+        Some(sanitized) => Cow::Owned(String::from_utf8(sanitized).unwrap_or_else(|_| text.to_owned())),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// Approximate heap bytes owned by a `serde_json::Value` tree (iterative walk capped at 4,096 nodes).
+pub fn value_heap_bytes(root: &serde_json::Value) -> usize {
+    value_heap_bytes_capped(root, 4096)
+}
+
+/// Approximate heap bytes owned by a `serde_json::Value` tree (iterative walk capped at `max_nodes`).
+pub fn value_heap_bytes_capped(root: &serde_json::Value, max_nodes: usize) -> usize {
+    use serde_json::Value;
+    let mut total = 0usize;
+    let mut visited = 0usize;
+    let mut stack = vec![root];
+    while let Some(v) = stack.pop() {
+        visited += 1;
+        if visited > max_nodes {
+            break;
+        }
+        let room = max_nodes.saturating_sub(visited.saturating_add(stack.len()));
+        match v {
+            Value::String(s) => total = total.saturating_add(s.capacity()),
+            Value::Array(items) => {
+                total = total.saturating_add(items.capacity().saturating_mul(size_of::<Value>()));
+                for item in items.iter().take(room) {
+                    stack.push(item);
+                }
+            }
+            Value::Object(map) => {
+                total = total.saturating_add(map.len().saturating_mul(size_of::<(String, Value)>()));
+                for (k, val) in map.iter().take(room) {
+                    total = total.saturating_add(k.capacity());
+                    stack.push(val);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    total
 }

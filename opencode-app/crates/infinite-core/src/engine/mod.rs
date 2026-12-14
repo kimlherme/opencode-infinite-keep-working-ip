@@ -76,10 +76,12 @@ const MODES: [&str; 9] = [
     "LANTERN",
     "URNETWORK",
 ];
-const LISTS: [&str; 3] = [
+const LISTS: [&str; 5] = [
     "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=protocolipport&format=text",
     "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
     "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/https/data.txt",
+    "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt",
 ];
 
 #[derive(Clone, Default)]
@@ -111,6 +113,12 @@ pub(self) struct Saved {
     /// The person picked Auto: the route is the first of `AUTO_ORDER` that works, and a spent route may
     /// move on to the next one. Off after any explicit mode pick.
     auto_route: bool,
+    /// Opt-in fail-closed: when Auto finds no working route, traffic stays blocked instead of falling
+    /// through to a direct connection, and the gate refuses direct egress in NONE mode too.
+    fail_closed: bool,
+    /// Opt-in: tunnel free-list proxies through WARP first (app → WARP → proxy → target), so the
+    /// pool proxy never sees the real address and WARP never sees the final target.
+    chain_proxies_via_warp: bool,
 }
 
 #[derive(Default)]
@@ -308,6 +316,8 @@ pub(self) fn load_saved() -> Saved {
                 _ => "auto".into(),
             },
             warp_stable: raw["warpStable"].as_bool().unwrap_or(false),
+            fail_closed: raw["failClosed"].as_bool().unwrap_or(false),
+            chain_proxies_via_warp: raw["chainProxiesViaWarp"].as_bool().unwrap_or(false),
             rotate_forever: raw["rotateForever"].as_bool().unwrap_or(false),
             auto_resume_goal: raw["autoResumeGoal"].as_bool().unwrap_or(false),
             urn_proxy: raw["urnProxy"].as_str().unwrap_or("").to_string(),
@@ -357,6 +367,8 @@ pub(self) fn save_saved(s: &Saved) {
         "urnProxy": s.urn_proxy,
         "urnClient": s.urn_client,
         "warpStable": s.warp_stable,
+        "failClosed": s.fail_closed,
+        "chainProxiesViaWarp": s.chain_proxies_via_warp,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
     });
@@ -603,8 +615,12 @@ pub(self) fn remember_result(res: Value) -> Value {
         && let Some(ip) = res["ip"].as_str().filter(|s| !s.is_empty())
     {
         let prev = st().lock().ok().and_then(|g| g.known.get(&mode).cloned());
+        // Moving off an address is not evidence that it is spent, and this wraps every connect path:
+        // Warp, Tor, Psiphon, Lantern, URnetwork, the proxy lists and every reconnect. Burning the
+        // address it left filled `burned` (200 entries, forgotten only 24 h after the first one) with
+        // healthy exits until rotation could no longer accept any of them and Auto answered "no
+        // working IP" with a fine connection — an empty list after a reinstall "fixed" it.
         if prev.as_deref() != Some(ip) {
-            burn_ip(prev.as_deref());
             drop_gate_tunnels();
         }
         if let Ok(mut g) = st().lock() {
@@ -630,6 +646,8 @@ pub fn get_options() -> Result<Value, String> {
         "burned": s.burned.len(),
         "autoRoute": s.auto_route,
         "warpStable": s.warp_stable,
+        "failClosed": s.fail_closed,
+        "chainProxiesViaWarp": s.chain_proxies_via_warp,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
     }))
@@ -770,6 +788,12 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
     if let Some(b) = next["warpStable"].as_bool() {
         s.warp_stable = b;
     }
+    if let Some(b) = next["failClosed"].as_bool() {
+        s.fail_closed = b;
+    }
+    if let Some(b) = next["chainProxiesViaWarp"].as_bool() {
+        s.chain_proxies_via_warp = b;
+    }
     if let Some(b) = next["rotateForever"].as_bool() {
         let turning_off = s.rotate_forever && !b;
         s.rotate_forever = b;
@@ -827,6 +851,16 @@ pub fn service_env() -> Result<Value, String> {
         "OPENCODE_INFINITE_FREE_RETRY".into(),
         Value::String("0".into()),
     );
+    // An opt-in free-limit fallback (`<providerID>/<modelID>`) set in the launching environment is
+    // inherited by the sidecar as-is; only a non-empty value is forwarded.
+    if let Ok(spec) = std::env::var("OPENCODE_INFINITE_FREE_FALLBACK")
+        && !spec.trim().is_empty()
+    {
+        map.insert(
+            "OPENCODE_INFINITE_FREE_FALLBACK".into(),
+            Value::String(spec),
+        );
+    }
     if let Some(dir) = native_dir() {
         map.insert(
             "OPENCODE_NATIVE_DIR".into(),
@@ -1608,9 +1642,29 @@ pub async fn check_ip() -> Result<Value, String> {
         return Ok(serde_json::json!({ "ok": false, "message": "connecting…" }));
     }
     let ip = net::exit_ip(url.as_deref(), "10", 20_000).await;
+    // A tunnel that is up keeps its own rule: a health check never reconfigures it. Tor, Psiphon and
+    // Lantern above already restart only a core that is gone, and WARP was the one that did not —
+    // it reconnected from here whenever the probe failed, which hands out a new address and breaks a
+    // session that was counting on the old one, every 15 s if the upstream was flaky.
+    let warp_down = st()
+        .lock()
+        .map(|g| {
+            let port = if g.warp_tunnel { WARP_DIRECT_PORT } else { WARP_PORT };
+            !local_listening(port)
+        })
+        .unwrap_or(false);
+    // With the tunnel still up, a failed probe is retried before it is reported as "not
+    // connected": roaming between access points or a laptop waking up drops one curl, and a red bar
+    // sends the person to Fix connection for a tunnel that never went down.
+    let ip = if ip.is_none() && !warp_down && mode == "WARP" {
+        net::exit_ip(url.as_deref(), "10", 8_000).await
+    } else {
+        ip
+    };
     let active_rotation = is_rotating() || st().lock().ok().is_some_and(|g| g.locked);
     if ip.is_none()
         && mode == "WARP"
+        && warp_down
         && !active_rotation
         && let Ok(epoch_val) = lock(None, None)
         && let Some(epoch) = epoch_val.as_f64()
@@ -1828,9 +1882,16 @@ async fn keep_current_address(command: &[String], mode: &str, cancel_at: Option<
     }))
 }
 
-/// Rotates until the free model really answers on the new address. This is what "New IP" and the
-/// background rotation use; a change that could not happen keeps the address still in place when
-/// it answers, instead of failing the connection that was working.
+/// Under Auto, a route that fails twice or answers "limit" on two fresh exits is spent: Auto moves
+/// on to the next route instead of spending the rest of the attempts on the same one. A route
+/// picked by hand has nowhere to move to, so it keeps its whole budget.
+fn route_is_spent(fails: i64, limit_streak: i64, auto_route: bool) -> bool {
+    auto_route && (fails >= 2 || limit_streak >= probe::limit_streak_max(auto_route))
+}
+
+/// Rotates until the free model really answers on the new address. This is what makes "the limit
+/// is back" true instead of hopeful: an address that answers "limit" is spent, so the next one is
+/// tried, up to `max_tries` addresses. With nothing connected it connects WARP first.
 pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String> {
     let _rotating = RotationGuard::enter();
     let start = switch_ticket();
@@ -1925,6 +1986,9 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
     // Rotations or probes that failed in a row. Under Auto, two of them hand over to the next route
     // instead of spending every attempt on a route that is down.
     let mut fails = i64::from(state == "failed" || (state == "limit" && same_initial));
+    // A route that keeps answering "limit" on fresh exits is spent, not unlucky. Under Auto it
+    // hands over to the next route instead of spending every attempt on the same one.
+    let mut limit_streak = i64::from(state == "limit" && !same_initial);
     // Every attempt the person set is used: a rotation that fails or an address that cannot be
     // tested is one spent attempt, not the end of the search.
     while state != "ok" && (load_saved().rotate_forever || tries < budget) {
@@ -1948,7 +2012,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
                 continue;
             }
         }
-        if fails >= 2 && load_saved().auto_route {
+        if route_is_spent(fails, limit_streak, load_saved().auto_route) {
             if !forever {
                 break;
             }
@@ -1963,6 +2027,7 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
                 }
             }
             fails = 0;
+            limit_streak = 0;
             if cancellable_sleep(Duration::from_secs(1), Some(cancel_at)).await {
                 return Ok(stopped_value(load_saved().mode));
             }
@@ -2047,6 +2112,11 @@ pub(crate) async fn rotate_until_answer(max_tries: i64) -> Result<Value, String>
         } else {
             fails = 0;
         }
+        if state == "limit" && !same_addr {
+            limit_streak += 1;
+        } else if state != "limit" {
+            limit_streak = 0;
+        }
     }
     if rotation_cancelled(cancel_at) {
         return Ok(stopped_value(load_saved().mode));
@@ -2108,9 +2178,11 @@ pub fn set_auto_route(on: bool) -> Result<Value, String> {
     Ok(js::undefined())
 }
 
-/// "Auto": the first route of `AUTO_ORDER` that connects, and Direct when none does.
+/// "Auto": the first route of `AUTO_ORDER` that connects, and Direct when none does — unless
+/// fail-closed is on, in which case no route also means no egress at all.
 pub async fn auto_connect() -> Result<Value, String> {
     let start = switch_ticket();
+    let entry_mode = load_saved().mode;
     for mode in AUTO_ORDER {
         // A WARP that is still coming up often fails its first connect.
         for _ in 0..if mode == "WARP" { 2 } else { 1 } {
@@ -2134,6 +2206,24 @@ pub async fn auto_connect() -> Result<Value, String> {
     }
     if cut_after(start) {
         return Ok(superseded());
+    }
+    if load_saved().fail_closed {
+        // No route connected and fail-closed is on: put back the route the person had before Auto
+        // tried (it may still answer later), and never persist NONE — the gate goes direct only in
+        // NONE, so landing there would leak the real address.
+        if entry_mode != "NONE" {
+            let back = switch_mode(entry_mode.clone()).await?;
+            if back["superseded"].as_bool() == Some(true) {
+                return Ok(back);
+            }
+        }
+        set_auto_route(true)?;
+        return Ok(serde_json::json!({
+            "ok": false,
+            "limited": false,
+            "message": "Auto: no route connected. Fail-closed is on, so the connection stays blocked instead of going direct.",
+            "mode": load_saved().mode,
+        }));
     }
     let mut v = switch_mode("NONE".into()).await?;
     if v["superseded"].as_bool() == Some(true) {
@@ -2300,7 +2390,13 @@ pub fn limit_session(block: String) -> Result<Value, String> {
         return Ok(js::undefined());
     };
     let t = ev["type"].as_str().unwrap_or("");
-    if t != "session.step.failed" && t != "session.error" {
+    // `session.step.failed` is the failure of a step that was already streaming, and
+    // `session.execution.failed` is the failure of the whole drain. A failure that happens before any
+    // step exists — a compaction that cannot run, the model refused before the first token — only
+    // ever produces the second one, and the two carry the same shape (`sessionID` plus `error.type`).
+    // Without it, a chat that hit the free limit while compacting looked exactly like a chat with no
+    // limit at all: Auto never rotated for it, while a fresh chat (limit inside a step) rotated fine.
+    if t != "session.step.failed" && t != "session.execution.failed" && t != "session.error" {
         return Ok(js::undefined());
     }
     let body = if ev.get("data").is_some_and(|v| !v.is_null()) {
@@ -2514,6 +2610,17 @@ mod tests {
     };
 
     #[test]
+    fn auto_hands_over_a_spent_route_to_the_next_one() {
+        assert!(!super::route_is_spent(0, 0, true));
+        assert!(!super::route_is_spent(1, 1, true));
+        assert!(super::route_is_spent(2, 0, true), "two failed rotations");
+        assert!(super::route_is_spent(0, 2, true), "two fresh exits still limited");
+        // A route picked by hand has nowhere to move on to: it keeps the attempts it was given.
+        assert!(!super::route_is_spent(0, 5, false));
+        assert!(!super::route_is_spent(9, 9, false));
+    }
+
+    #[test]
     fn only_a_verdict_burns_or_unburns_an_address() {
         use super::{AddressVerdict, address_verdict};
         assert_eq!(address_verdict("ok"), AddressVerdict::Works);
@@ -2595,6 +2702,21 @@ mod tests {
         assert!(!cut_after(cut));
         // A click after the None is not undone by it.
         assert!(!cut_after(next_switch_ticket()));
+    }
+
+    #[test]
+    fn a_limit_that_fails_the_drain_is_still_a_limit() {
+        // A failure that happens before a step exists (a compaction that cannot run) only produces
+        // session.execution.failed. Auto-rotate has to see it too, or that chat never rotates while
+        // a fresh one, whose limit lands inside a step, rotates fine.
+        let drain = r#"data: {"type":"session.execution.failed","data":{"sessionID":"ses_drain_limit","error":{"type":"provider.free-limit","message":"Free usage limit reached."}}}"#;
+        assert_eq!(limit_session(drain.into()).unwrap(), "ses_drain_limit");
+        // The same event carrying any other error is not a reason to rotate.
+        let other = r#"data: {"type":"session.execution.failed","data":{"sessionID":"ses_drain_limit","error":{"type":"provider.transport","message":"x"}}}"#;
+        assert_eq!(
+            limit_session(other.into()).unwrap(),
+            crate::js_shim::undefined()
+        );
     }
 
     #[test]

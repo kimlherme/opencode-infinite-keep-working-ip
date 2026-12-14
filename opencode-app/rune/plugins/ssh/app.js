@@ -50,11 +50,21 @@ module.exports = plugin.defineApp((ctx) => {
     const state = machine.create(readSaved());
     const conns = {};
     const retries = {};
+    const resolving = {};
     const results = {};
     const order = [];
     let calls = 0;
     let revision = 0;
-    const source = ctx.AddServerSource({ id: "ssh", title: I18n.T("label"), order: 2 });
+    const source = ctx.AddServerSource({
+        id: "ssh",
+        title: I18n.T("label"),
+        order: 2,
+        reconnect: (id) => {
+            task.spawn(async () => {
+                await resolve(id);
+            });
+        },
+    });
     let provided = null;
 
     function publish() {
@@ -106,12 +116,63 @@ module.exports = plugin.defineApp((ctx) => {
         }
     }
 
+    function utf8ByteLength(str) {
+        let bytes = 0;
+        for (let i = 0; i < str.length; i += 1) {
+            const cp = str.codePointAt(i);
+            if (cp <= 0x7f) {
+                bytes += 1;
+            } else if (cp <= 0x7ff) {
+                bytes += 2;
+            } else if (cp <= 0xffff) {
+                bytes += 3;
+            } else {
+                bytes += 4;
+                i += 1;
+            }
+        }
+        return bytes;
+    }
+
+    // Unix ControlMaster socket path (Official `packages/gui-plugins/src/ssh/controller.ts:107-114`):
+    // macOS caps `sun_path` at 104 UTF-8 bytes and OpenSSH appends a ~17-byte suffix while binding.
+    // A fresh random suffix prevents multiplexing onto a stale `ControlPersist=60` master after crash.
+    function controlPath() {
+        if (App.Platform === "windows") {
+            return null;
+        }
+        const rand = System.RandomId().replace(/-/g, "").slice(0, 12);
+        const dir = typeof App.TempDir === "function" ? App.TempDir() : "";
+        const base = dir ? dir.replace(/\/+$/, "") : "";
+        const candidate = base ? `${base}/s-${rand}` : "";
+        if (candidate && utf8ByteLength(candidate) <= 84) {
+            return candidate;
+        }
+        return `/tmp/oc-ssh-${rand}`;
+    }
+
+    function closeControl(control, host) {
+        if (!control || !host) {
+            return;
+        }
+        // Spawn detached so plugin disposal or quit never reaps `-O exit` before it closes the master.
+        Process.Spawn({
+            program,
+            args: ["-o", `ControlPath=${control}`, "-O", "exit", host],
+            timeout: 2,
+            detached: true,
+        });
+    }
+
     function stopConn(attempt) {
         const conn = conns[attempt];
         if (!conn) {
             return;
         }
         delete conns[attempt];
+        const control = conn.control;
+        const host = conn.host;
+        conn.control = null;
         for (const p of conn.processes) {
             p.Kill();
         }
@@ -121,6 +182,7 @@ module.exports = plugin.defineApp((ctx) => {
         if (conn.listener) {
             conn.listener.Close();
         }
+        closeControl(control, host);
     }
 
     function fail(attempt, failure) {
@@ -185,22 +247,45 @@ module.exports = plugin.defineApp((ctx) => {
         };
     }
 
+    // Aligns with `HttpBase::apply_auth` and `probe::probe_with` (`probe.rs:72-77,201-202`):
+    // omit Basic auth when no password is set, and accept any HTTP 200 JSON `/api/info` body
+    // without blocking on server version mismatch.
+    function infoProbeRequest(http) {
+        const req = {
+            url: `${http.url}/api/info`,
+            timeout: 2,
+        };
+        if (typeof http.password === "string" && http.password.length > 0) {
+            req.basicAuth = { user: "opencode", password: http.password };
+        }
+        return req;
+    }
+
+    function isHealthyInfo(answer) {
+        return (
+            answer !== null &&
+            answer !== undefined &&
+            answer.ok === true &&
+            answer.status === 200 &&
+            answer.json !== null &&
+            answer.json !== undefined &&
+            typeof answer.json === "object" &&
+            !Array.isArray(answer.json)
+        );
+    }
+
     async function health(attempt, http) {
         while (true) {
             let conn = conns[attempt];
             if (!conn) {
                 return;
             }
-            const answer = await Http.FetchAsync({
-                url: `${http.url}/api/info`,
-                basicAuth: { user: "opencode", password: http.password },
-                timeout: 2,
-            });
+            const answer = await Http.FetchAsync(infoProbeRequest(http));
             conn = conns[attempt];
             if (!conn) {
                 return;
             }
-            if (answer.ok) {
+            if (isHealthyInfo(answer)) {
                 // Prompts only come while signing in: the listener closes once the tunnel is up.
                 if (conn.listener) {
                     conn.listener.Close();
@@ -269,11 +354,56 @@ module.exports = plugin.defineApp((ctx) => {
             fail(attempt, command.failure("connection", detail));
         });
         conn.deadline = System.Now();
-        await health(attempt, { url: `http://127.0.0.1:${localPort}`, password });
+        const http =
+            typeof password === "string" && password.length > 0
+                ? { url: `http://127.0.0.1:${localPort}`, password }
+                : { url: `http://127.0.0.1:${localPort}` };
+        await health(attempt, http);
     }
 
-    // `bootstrap.ts`: the host's registered service, whatever its version, or the CLI installed
-    // and its service started. The local server / bundled CLI version picks which CLI to install.
+    async function resolveLatestArchive(platform) {
+        const metaUrl = command.latestMetadataUrl(platform);
+        if (!metaUrl) {
+            return null;
+        }
+        const res = await Http.FetchAsync({ url: metaUrl, timeout: 15 });
+        const body = res && res.ok ? (res.json && typeof res.json === "object" ? res.json : decode(res.text)) : null;
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+            return null;
+        }
+        const latestVersion = typeof body.version === "string" ? body.version.trim() : "";
+        if (!latestVersion || latestVersion === "local" || !command.validVersion(latestVersion)) {
+            return null;
+        }
+        const tarball =
+            body.dist && typeof body.dist.tarball === "string" ? body.dist.tarball.trim() : "";
+        const url =
+            /^https:\/\/registry\.npmjs\.org\/@opencode\/cli-[A-Za-z0-9-]+\/-\/cli-[A-Za-z0-9.+-]+\.tgz$/.test(
+                tarball
+            )
+                ? tarball
+                : command.archiveUrl(platform, latestVersion);
+        return url ? { version: latestVersion, url } : null;
+    }
+
+    async function ensureInstalled(attempt, args, version, url) {
+        const check = await ssh(attempt, args, command.versionScript(`"${command.binaryPath(version)}"`), 600);
+        if (!check) {
+            return { stopped: true };
+        }
+        if (check.ok && command.parseVersion(check.stdout) !== null) {
+            return { ok: true };
+        }
+        const installed = await ssh(attempt, args, command.installScript(version, url), 600);
+        if (!installed) {
+            return { stopped: true };
+        }
+        return installed;
+    }
+
+    // `bootstrap.ts`: connect to any running remote service regardless of version; else start an
+    // already-installed remote CLI without forcing a version match; only install from npm when no
+    // usable CLI is on the host, falling back to npm `latest` for unpublished/dev builds.
     async function bootstrap(attempt, target) {
         const args = command.sshArgs(target);
         args.push(target.host, "sh -l -s");
@@ -290,46 +420,81 @@ module.exports = plugin.defineApp((ctx) => {
             await tunnel(attempt, target, r.url, r.password);
             return;
         }
-        const version = Server.Version() || "";
-        if (!command.validVersion(version)) {
-            fail(attempt, command.failure("unpublished", version));
-            return;
-        }
-        const check = await ssh(attempt, args, command.versionScript(`"${command.binaryPath(version)}"`), 600);
-        if (!check) {
-            return;
-        }
-        if (!(check.ok && command.parseVersion(check.stdout) !== null)) {
-            const probe = await ssh(attempt, args, command.PROBE_SCRIPT, 600);
-            if (!probe) {
+        const discoveredCli = command.parseCli(found.stdout);
+        if (discoveredCli) {
+            const startedExisting = await ssh(attempt, args, command.startCliScript(discoveredCli), 600);
+            if (!startedExisting) {
                 return;
             }
-            let platform = null;
-            if (probe.ok) {
-                for (const line of probe.stdout.split(/[\r\n]+/)) {
-                    const m = line.match(/^OPENCODE_REMOTE_TARGET=(.*)$/);
-                    if (m) {
-                        platform = m[1];
-                    }
+            if (startedExisting.ok) {
+                const registration = command.parseRegistration(startedExisting.stdout);
+                if (registration) {
+                    await tunnel(attempt, target, registration.url, registration.password);
+                    return;
                 }
             }
-            const url = platform !== null ? command.archiveUrl(platform, version) : null;
-            if (!url) {
-                fail(attempt, command.failure("platform", platform));
-                return;
+        }
+        const probe = await ssh(attempt, args, command.PROBE_SCRIPT, 600);
+        if (!probe) {
+            return;
+        }
+        let platform = null;
+        if (probe.ok) {
+            for (const line of probe.stdout.split(/[\r\n]+/)) {
+                const m = line.match(/^OPENCODE_REMOTE_TARGET=(.*)$/);
+                if (m) {
+                    platform = m[1];
+                }
             }
-            const installed = await ssh(attempt, args, command.installScript(version, url), 600);
-            if (!installed) {
+        }
+        if (!platform || !command.latestMetadataUrl(platform)) {
+            fail(attempt, command.failure("platform", platform));
+            return;
+        }
+        const rawVersion = Server.Version() || "";
+        let installVersion =
+            rawVersion !== "local" && command.validVersion(rawVersion) ? rawVersion : null;
+        let installUrl = installVersion ? command.archiveUrl(platform, installVersion) : null;
+        if (installVersion && installUrl) {
+            const installed = await ensureInstalled(attempt, args, installVersion, installUrl);
+            if (installed.stopped) {
                 return;
             }
             if (!installed.ok) {
-                // The host couldn't fetch it: a version never published reads as such.
-                const head = await Http.FetchAsync({ url, method: "HEAD", timeout: 30 });
-                fail(attempt, command.failure(head.status === 404 ? "unpublished" : "install", installed.failure.detail));
+                const head = await Http.FetchAsync({ url: installUrl, method: "HEAD", timeout: 30 });
+                if (!conns[attempt]) {
+                    return;
+                }
+                if (head.status === 404) {
+                    installVersion = null;
+                    installUrl = null;
+                } else {
+                    fail(attempt, command.failure("install", installed.failure.detail));
+                    return;
+                }
+            }
+        }
+        if (!installVersion || !installUrl) {
+            const latest = await resolveLatestArchive(platform);
+            if (!conns[attempt]) {
+                return;
+            }
+            if (!latest) {
+                fail(attempt, command.failure("unpublished", rawVersion));
+                return;
+            }
+            installVersion = latest.version;
+            installUrl = latest.url;
+            const installed = await ensureInstalled(attempt, args, installVersion, installUrl);
+            if (installed.stopped) {
+                return;
+            }
+            if (!installed.ok) {
+                fail(attempt, command.failure("install", installed.failure.detail));
                 return;
             }
         }
-        const started = await ssh(attempt, args, command.startScript(version), 600);
+        const started = await ssh(attempt, args, command.startScript(installVersion), 600);
         if (!started) {
             return;
         }
@@ -352,6 +517,8 @@ module.exports = plugin.defineApp((ctx) => {
             prompts: {},
             processes: [],
             tunnel: null,
+            control: null,
+            host: null,
             tail: "",
             deadline: System.Now(),
         };
@@ -387,6 +554,24 @@ module.exports = plugin.defineApp((ctx) => {
         if (!target) {
             fail(attempt, command.failure("input"));
             return;
+        }
+        // Share one Unix SSH master across discovery/install/tunnel so password/2FA prompts once
+        // (`packages/gui-plugins/src/ssh/controller.ts:107-114`), unless the target overrides it.
+        const control =
+            !command.hasOption(target.args, "controlmaster") && !command.hasOption(target.args, "controlpath")
+                ? controlPath()
+                : null;
+        if (control) {
+            conn.control = control;
+            conn.host = target.host;
+            target.args.unshift(
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                "ControlPersist=60",
+                "-o",
+                `ControlPath=${control}`
+            );
         }
         const args = command.sshArgs(target);
         args.push("-G", target.host);
@@ -464,6 +649,54 @@ module.exports = plugin.defineApp((ctx) => {
         publish();
     }
 
+    function findServer(id) {
+        for (const r of state.servers) {
+            if (r.config.id === id) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    // Sleep/wake & dropped-stream recovery (Official `packages/gui-plugins/src/ssh/controller.ts:344-365`):
+    // probe the active tunnel with a 2 s timeout and restart immediately if dead rather than waiting
+    // ~45 s for OpenSSH ServerAlive keepalives to time out.
+    async function resolve(id) {
+        const r = findServer(id);
+        if (!r) {
+            return;
+        }
+        const p = r.phase;
+        if (p.kind === "ready" && p.http) {
+            const attempt = p.attempt;
+            if (resolving[id] === attempt) {
+                return;
+            }
+            resolving[id] = attempt;
+            try {
+                const answer = await Http.FetchAsync(infoProbeRequest(p.http));
+                if (isHealthyInfo(answer)) {
+                    return;
+                }
+                const now = findServer(id);
+                if (now && now.phase.kind === "ready" && now.phase.attempt === attempt) {
+                    dispatch({ type: "reconnect", id, attempt });
+                }
+            } finally {
+                if (resolving[id] === attempt) {
+                    delete resolving[id];
+                }
+            }
+            return;
+        }
+        if (
+            (p.kind === "failed" && p.retry !== null && p.retry !== undefined) ||
+            (p.kind === "disconnected" && r.saved !== null && r.saved !== undefined)
+        ) {
+            dispatch({ type: "reconnect", id });
+        }
+    }
+
     // A window's request: its outcome shows in the contract's `results` under the id returned.
     function request(kind, p) {
         calls += 1;
@@ -473,6 +706,10 @@ module.exports = plugin.defineApp((ctx) => {
                 type: "start",
                 config: { id: p.id, target: p.target, name: p.name || "" },
                 background: p.background === true,
+            });
+        } else if (kind === "resolve") {
+            task.spawn(async () => {
+                await resolve(p.id);
             });
         } else if (kind === "respond") {
             dispatch({ type: "respond", id: p.id, prompt: p.prompt, value: p.value });
@@ -501,7 +738,18 @@ module.exports = plugin.defineApp((ctx) => {
         }
     });
 
+    if (App.BeforeQuit) {
+        App.BeforeQuit.Connect(() => {
+            for (const attempt of Object.keys(conns)) {
+                stopConn(attempt);
+            }
+        });
+    }
+
     ctx.Disposing.Connect(() => {
+        for (const attempt of Object.keys(conns)) {
+            stopConn(attempt);
+        }
         if (provided) {
             provided.Withdraw();
         }

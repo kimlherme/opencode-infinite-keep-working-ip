@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { AIError, ContentPolicyError } from "@opencode/ai/effect"
+import { AIError } from "@opencode/ai/effect"
 import { ModelRetry } from "../src/model-retry"
 
 // A content filter that fires before any output is retried on a flat half-second gap, not on the
 // general 2/4/8/10s schedule: the attempt itself already costs the model's thinking time, so a
 // long backoff on top is most of the wait the user sees. These pin the gap and the budget.
 const contentFilter = (message = "Provider blocked the response") =>
-  new AIError({ reason: new ContentPolicyError({ message }) })
+  new AIError({ reason: new AIError.ContentFilter({ message }) })
 
 const decide = (cause: AIError, retry = true) =>
   Effect.runPromise(

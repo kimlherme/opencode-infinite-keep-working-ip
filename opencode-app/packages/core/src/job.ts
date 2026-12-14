@@ -79,6 +79,8 @@ export type Info = {
   error?: string
   metadata?: Record<string, unknown>
   notificationID?: SessionMessage.ID
+  /** Cancelled with `quiet`: the caller reported the cancel itself, so no completion notice follows. */
+  quiet?: true
 }
 
 type Active = {
@@ -92,6 +94,11 @@ type Active = {
   settling: boolean
   consumed: boolean
   reported: boolean
+  /** A wait already took this job's result, so its own notice is skipped. */
+  delivered: boolean
+  /** Waits holding this job back from delivering, so a notice does not race a result returned inline. */
+  collectors: number
+  released?: Deferred.Deferred<void>
   cancelledByCaller: boolean
   recovery?: Recovery
   cancel?: Effect.Effect<void>
@@ -115,6 +122,11 @@ type FinishResult = {
 type BackgroundResult = {
   info?: Info
   backgrounded?: Deferred.Deferred<Info>
+}
+
+type CollectResult = {
+  claimed: Array<Info>
+  released: Deferred.Deferred<void>[]
 }
 
 type StartResult = { info: Info } | { info: Info; job: Active }
@@ -174,12 +186,24 @@ export interface Interface {
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
   readonly background: (id: string) => Effect.Effect<Info | undefined>
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
-  readonly cancel: (id: string) => Effect.Effect<Info | undefined>
-  readonly cancelSession: (sessionID: SessionSchema.ID) => Effect.Effect<Info[]>
+  /** With `quiet`, no completion notice follows and the job's outbox row is removed. */
+  readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
+  /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
+  readonly cancelSession: (sessionID: SessionSchema.ID, options?: { readonly quiet?: boolean }) => Effect.Effect<Info[]>
   readonly pendingBackground: Effect.Effect<readonly Background[]>
   readonly runningBackground: Effect.Effect<readonly Recovery[]>
   readonly backgroundJobs: Effect.Effect<readonly JobList.Item[]>
   readonly completeBackground: (notificationID: SessionMessage.ID, wakeParent?: SessionSchema.ID) => Effect.Effect<void>
+  /**
+   * Holds back the notifications of `ids` while `until` runs, then claims the results of those that finished, so
+   * their notifications are skipped. An interrupted `until` claims nothing.
+   */
+  readonly collect: (ids: ReadonlyArray<string>, until: Effect.Effect<void>) => Effect.Effect<ReadonlyArray<Info>>
+  /**
+   * Claims a finished job's notification after any `collect` holding it lets go: false when `collect` already took
+   * its result.
+   */
+  readonly deliver: (id: string) => Effect.Effect<boolean>
   /** Whether an explicit caller cancellation stopped this job (not shutdown teardown). */
   readonly isCancelled: (id: string) => Effect.Effect<boolean>
   readonly currentGeneration: (
@@ -411,6 +435,8 @@ export const make = Effect.gen(function* () {
               settling: false,
               consumed: false,
               reported: false,
+              delivered: false,
+              collectors: 0,
               cancelledByCaller: false,
               recovery: input.recovery,
               cancel: input.cancel,
@@ -437,7 +463,7 @@ export const make = Effect.gen(function* () {
   const wait: Interface["wait"] = Effect.fn("Job.wait")(function* (input) {
     const job = (yield* SynchronizedRef.get(state.jobs)).get(input.id)
     if (!job) return { timedOut: false }
-    return yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* (): Effect.fn.Return<WaitResult> {
       if (job.info.status !== "running") return { info: snapshot(job), timedOut: false }
       if (input.timeout === undefined) return { info: yield* Deferred.await(job.done), timedOut: false }
       if (input.timeout <= 0) return { info: snapshot(job), timedOut: true }
@@ -449,6 +475,8 @@ export const make = Effect.gen(function* () {
       Effect.tap((result) =>
         result.info?.status === "running" || job.recovery ? Effect.void : consume(input.id, job.scope),
       ),
+      // A quietly cancelled job is gone, as if it had been acknowledged: its caller reported it, so no one else does.
+      Effect.map((result) => (result.info?.quiet ? { timedOut: false } : result)),
     )
   })
 
@@ -556,7 +584,11 @@ export const make = Effect.gen(function* () {
     return result.map((item) => item.info)
   })
 
-  const cancelInternal = Effect.fnUntraced(function* (id: string, persist = true) {
+  // "caller" saves a cancelled outbox row for its notice, "quiet" leaves no row and no entry because the caller
+  // reports the cancel itself, and "teardown" (cancelSession) only stops the work.
+  // Uninterruptible: once the entry says cancelled, the rest must run, or waiters hang and the work keeps going.
+  const cancelInternal = Effect.fnUntraced(function* (id: string, mode: "caller" | "quiet" | "teardown") {
+    const quiet = mode === "quiet"
     const completed_at = yield* Clock.currentTimeMillis
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
@@ -564,18 +596,22 @@ export const make = Effect.gen(function* () {
         const job = jobs.get(id)
         if (!job) return [{}, jobs]
         if (job.info.status !== "running") return [{ info: snapshot(job), generation: job.scope }, jobs]
+        // Settling work is already reporting its outcome, so a quiet cancel can't keep it from notifying.
+        if (quiet && job.settling) return [{ info: snapshot(job) }, jobs]
         const next = {
           ...job,
           blockingSessions: new Map<SessionSchema.ID, number>(),
-          cancelledByCaller: persist,
+          cancelledByCaller: mode !== "teardown",
           info: {
             ...job.info,
             status: "cancelled" as const,
             completed_at,
+            ...(quiet ? { quiet: true as const } : {}),
           },
         }
         // Settling work owns its outbox row: the settlement commit writes or deletes it.
-        if (persist && !job.settling) yield* persistBackground(next)
+        if (quiet && job.info.notificationID) yield* deleteBackgroundRow(job.info.notificationID)
+        else if (mode === "caller" && !job.settling) yield* persistBackground(next)
         return [
           {
             info: snapshot(next),
@@ -589,21 +625,34 @@ export const make = Effect.gen(function* () {
         ]
       }),
     )
-    if (result.cancel) yield* result.cancel
+    // A failing hook must not keep the job from settling.
+    if (result.cancel) yield* Effect.ignoreCause(result.cancel)
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
     if (result.done) yield* updated(result.listed)
     if (result.scope) yield* Scope.close(result.scope, Exit.void)
     if (result.generation) yield* consume(id, result.generation)
+    // Nothing acknowledges a quiet cancel, so its entry goes now. Notifiers already waiting got its info above.
+    if (result.info?.quiet && result.scope) {
+      const scope = result.scope
+      yield* SynchronizedRef.update(state.jobs, (jobs) => {
+        if (jobs.get(id)?.scope !== scope) return jobs
+        const next = new Map(jobs)
+        next.delete(id)
+        return next
+      })
+    }
     return result.info
-  })
+  }, Effect.uninterruptible)
 
-  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")((id) => cancelInternal(id, true))
+  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")((id, options) =>
+    cancelInternal(id, options?.quiet ? "quiet" : "caller"),
+  )
 
-  const cancelSession: Interface["cancelSession"] = Effect.fn("Job.cancelSession")(function* (sessionID) {
+  const cancelSession: Interface["cancelSession"] = Effect.fn("Job.cancelSession")(function* (sessionID, options) {
     const ids = [...(yield* SynchronizedRef.get(state.jobs)).values()]
       .filter((job) => job.info.status === "running" && matchesSession(job, sessionID))
       .map((job) => job.info.id)
-    const cancelled = yield* Effect.forEach(ids, (id) => cancelInternal(id, false))
+    const cancelled = yield* Effect.forEach(ids, (id) => cancelInternal(id, options?.quiet ? "quiet" : "teardown"))
     yield* db
       .delete(JobTable)
       .where(or(eq(JobTable.session_id, sessionID), eq(JobTable.child_session_id, sessionID)))
@@ -694,6 +743,75 @@ export const make = Effect.gen(function* () {
       ),
   )
 
+  const collect: Interface["collect"] = Effect.fn("Job.collect")(function* (ids, until) {
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const held = yield* SynchronizedRef.modifyEffect(
+          state.jobs,
+          Effect.fnUntraced(function* (jobs): Effect.fn.Return<
+            readonly [Map<string, Deferred.Deferred<void>>, Map<string, Active>]
+          > {
+            const held = new Map<string, Deferred.Deferred<void>>()
+            const next = new Map(jobs)
+            for (const id of new Set(ids)) {
+              const job = jobs.get(id)
+              if (!job) continue
+              const released = job.collectors > 0 && job.released ? job.released : yield* Deferred.make<void>()
+              held.set(id, released)
+              next.set(id, { ...job, collectors: job.collectors + 1, released })
+            }
+            return [held, next]
+          }),
+        )
+        const exit = yield* Effect.exit(restore(until))
+        const result = yield* SynchronizedRef.modify(
+          state.jobs,
+          (jobs): readonly [CollectResult, Map<string, Active>] => {
+            const next = new Map(jobs)
+            const released: Deferred.Deferred<void>[] = []
+            const claimed: Array<Info> = []
+            for (const [id, deferred] of held) {
+              const job = next.get(id)
+              if (!job || job.released !== deferred) {
+                released.push(deferred)
+                continue
+              }
+              if (job.collectors === 1) released.push(deferred)
+              const take = Exit.isSuccess(exit) && job.info.status !== "running" && !job.delivered
+              if (take) claimed.push(snapshot(job))
+              next.set(id, {
+                ...job,
+                collectors: job.collectors - 1,
+                delivered: job.delivered || take,
+              })
+            }
+            return [{ claimed, released }, next]
+          },
+        )
+        yield* Effect.forEach(result.released, (released) => Deferred.succeed(released, undefined), { discard: true })
+        if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
+        return result.claimed
+      }),
+    )
+  })
+
+  const deliver: Interface["deliver"] = Effect.fn("Job.deliver")(function* (id) {
+    while (true) {
+      const claim = yield* SynchronizedRef.modify(
+        state.jobs,
+        (jobs): readonly [boolean | Deferred.Deferred<void>, Map<string, Active>] => {
+          const job = jobs.get(id)
+          if (!job) return [true, jobs]
+          if (job.collectors > 0 && job.released) return [job.released, jobs]
+          if (job.delivered) return [false, jobs]
+          return [true, new Map(jobs).set(id, { ...job, delivered: true })]
+        },
+      )
+      if (typeof claim === "boolean") return claim
+      yield* Deferred.await(claim)
+    }
+  })
+
   const currentGeneration: Interface["currentGeneration"] = Effect.fn("Job.currentGeneration")(function* (id) {
     const job = (yield* SynchronizedRef.get(state.jobs)).get(id)
     if (!job) return undefined
@@ -775,6 +893,8 @@ export const make = Effect.gen(function* () {
     runningBackground,
     backgroundJobs: JobList.read(db, state.jobs),
     completeBackground,
+    collect,
+    deliver,
     isCancelled,
     currentGeneration,
     prepareSubagentReport,

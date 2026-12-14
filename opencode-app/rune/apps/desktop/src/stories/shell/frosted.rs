@@ -1,7 +1,8 @@
-//! The storybook's Frosted surfaces story (Timeline › Frosted surfaces): the two places Desktop
-//! frosts what's under it, each over a reply's words, light and dark side by side. The jump to
-//! latest button blurs the words at 2 pt under bg-base at 92%; the drop overlay blurs them at
-//! 1.5 pt behind its edge mask and fades in and out over 200 ms. D drags a file over and away.
+//! The storybook's Frosted surfaces story (Timeline › Frosted surfaces): the two floating surfaces
+//! over a reply's words, light and dark side by side. The jump to latest button uses bg-base at
+//! 92% without backdrop blur (preserving macOS AFBC lossless compression); the drop overlay is the
+//! sole backdrop-blurred surface, blurring at 1.5 pt behind its edge mask over 200 ms. D drags a
+//! file over and away.
 
 use std::cell::Cell;
 
@@ -39,27 +40,38 @@ pub fn view(s: &App, _: &Pal) -> El {
     row()
         .key("story-frosted")
         .gap(16.0)
-        .child(column(s, pal(false), "light"))
-        .child(column(s, pal(true), "dark"))
+        .child(column(s, &pal(false), "light"))
+        .child(column(s, &pal(true), "dark"))
 }
 
 fn column(s: &App, p: &Pal, name: &str) -> El {
-    let jump = page(p, "jump").child(
+    let jump = page(
+        p,
+        "jump",
         row().pin(Some(0.0), None, Some(0.0), Some(16.0)).center().child(crate::jump::face(p, s.diag.knobs.get(&crate::knobs::CAPSULE_RADIUS))),
     );
-    let drop = page(p, "drop").child(crate::dropzone::layer(p, (W, H), if DRAGGING.get() { crate::dropzone::Dropzone::Over } else { crate::dropzone::Dropzone::Idle }, crate::dropzone::label(s.attachment_input()), *s.appearance_state.reduced_motion));
+    let drop = page(
+        p,
+        "drop",
+        crate::dropzone::layer(p, (W, H), if DRAGGING.get() { crate::dropzone::Dropzone::Over } else { crate::dropzone::Dropzone::Idle }, crate::dropzone::label(s.attachment_input()), *s.appearance_state.reduced_motion),
+    );
     col().key(format!("frosted-{name}")).gap(12.0).child(jump).child(drop)
 }
 
 /// A page of a reply's words, the surface each frosts.
-fn page(p: &Pal, key: &str) -> El {
+fn page(p: &Pal, key: &str, overlay: El) -> El {
     el().key(key)
         .size(W, H)
         .radius(10.0)
         .fill(p.bg_base)
         .box_shadow(Pal::ring_out(p.ring))
-        .clip_rounded(10.0)
-        .child(col().w_full().px(16.0).py(12.0).child(text(format!("{WORDS} {WORDS}")).font(BODY).color(p.text).wrap().w_full()))
+        .child(
+            el().w_full()
+                .h_full()
+                .clip_rounded(10.0)
+                .child(col().w_full().px(16.0).py(12.0).child(text(format!("{WORDS} {WORDS}")).font(BODY).color(p.text).wrap().w_full()))
+                .child(overlay),
+        )
 }
 
 rune_register::register!(crate::stories::STORY_LIST: crate::stories::Story = [

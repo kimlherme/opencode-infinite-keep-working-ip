@@ -4,8 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use opencode_feature_settings::new_navigation::{NavigationSettings, ShowCount};
-use opencode_i18n::t;
+use opencode_kit::model::OptParentId;
 use opencode_kit::servers::ServerKey;
 
 use super::groups::{GroupsDoc, NavGroup};
@@ -20,61 +19,6 @@ pub enum Status {
     Idle,
 }
 
-impl Status {
-    pub const ALL: [Self; 6] = [Self::Approval, Self::Question, Self::Working, Self::Failed, Self::Unread, Self::Idle];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Approval => "approval",
-            Self::Question => "question",
-            Self::Working => "working",
-            Self::Failed => "failed",
-            Self::Unread => "unread",
-            Self::Idle => "idle",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Approval => t!("navigation.status.approval"),
-            Self::Question => t!("navigation.status.question"),
-            Self::Working => t!("navigation.status.working"),
-            Self::Failed => t!("navigation.status.failed"),
-            Self::Unread => t!("navigation.status.unread"),
-            Self::Idle => t!("navigation.status.idle"),
-        }
-    }
-
-    pub fn parse(v: &str) -> Option<Self> {
-        match v {
-            "approval" => Some(Self::Approval),
-            "question" => Some(Self::Question),
-            "working" => Some(Self::Working),
-            "failed" => Some(Self::Failed),
-            "unread" => Some(Self::Unread),
-            "idle" => Some(Self::Idle),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filters {
-    pub status: Vec<Status>,
-    pub project: Vec<String>,
-    pub server: Vec<ServerKey>,
-}
-
-impl Filters {
-    pub fn active_count(&self) -> usize {
-        self.status.len() + self.project.len() + self.server.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.active_count() == 0
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct FamilyRequest {
     pub kind: Status,
@@ -83,17 +27,19 @@ pub struct FamilyRequest {
 
 #[derive(Clone, Debug)]
 pub struct NavSession {
-    pub key: String,
-    pub uid: String,
-    pub vkey: String,
+    pub key: Box<str>,
+    pub uid: Box<str>,
+    pub vkey: Box<str>,
     pub server: ServerKey,
     pub id: String,
-    pub parent_id: Option<String>,
-    pub title: String,
-    pub project_id: Option<String>,
-    pub project_name: String,
-    pub branch: Option<String>,
-    pub worktree: Option<String>,
+    pub parent_id: OptParentId,
+    pub title: Box<str>,
+    pub directory: Box<str>,
+    pub project_id: Option<Box<str>>,
+    pub project_name: Box<str>,
+    pub branch: Option<Box<str>>,
+    pub detached: bool,
+    pub worktree: Option<Box<str>>,
     pub running_children: usize,
     pub status: Status,
     pub request_since: Option<i64>,
@@ -104,16 +50,22 @@ pub struct NavSession {
     pub hidden_at: Option<i64>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<NavSession>() <= 264);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavDraft {
-    pub key: String,
-    pub uid: String,
-    pub id: String,
+    pub key: Box<str>,
+    pub uid: Box<str>,
+    pub id: Box<str>,
     pub server: ServerKey,
-    pub project_id: Option<String>,
-    pub preview: String,
+    pub project_id: Option<Box<str>>,
+    pub preview: Box<str>,
     pub updated: i64,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<NavDraft>() <= 104);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavServer {
@@ -124,9 +76,12 @@ pub struct NavServer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavProject {
     pub server: ServerKey,
-    pub id: String,
-    pub name: String,
+    pub id: Box<str>,
+    pub name: Box<str>,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<NavProject>() <= 48);
 
 pub struct ViewInput {
     pub sessions: Vec<Rc<NavSession>>,
@@ -137,9 +92,9 @@ pub struct ViewInput {
     pub now: i64,
     pub servers: Vec<NavServer>,
     pub projects: Rc<[NavProject]>,
-    pub filters: Filters,
     pub collapsed: HashSet<String>,
     pub expanded: HashMap<String, usize>,
+    pub expanded_subagents: HashSet<String>,
 }
 
 impl ViewInput {
@@ -150,12 +105,12 @@ impl ViewInput {
             && self.selected == other.selected
             && self.sessions.len() == other.sessions.len()
             && Rc::ptr_eq(&self.projects, &other.projects)
-            && self.filters == other.filters
             && self.pins == other.pins
             && self.drafts == other.drafts
             && self.servers == other.servers
             && self.collapsed == other.collapsed
             && self.expanded == other.expanded
+            && self.expanded_subagents == other.expanded_subagents
             && self.groups == other.groups
             && self.sessions.iter().zip(&other.sessions).all(|(a, b)| Rc::ptr_eq(a, b))
     }
@@ -182,17 +137,47 @@ pub enum StatusBucket {
 pub enum SectionHeading {
     Pinned,
     Status(StatusBucket),
-    Project { project_id: Option<String>, name: String },
+    Project { server: Option<ServerKey>, project_id: Option<String>, name: String, shelf: Option<RunningLink> },
     Server { name: String },
     Group(NavGroup),
     Running,
     Archived,
 }
 
+/// When all of a project's rows moved to Running, its heading links there instead of folding.
+#[derive(Clone, Debug)]
+pub struct RunningLink {
+    pub first_uid: Box<str>,
+    pub count: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HiddenMark {
     Attention,
     Unread,
+    Working,
+}
+
+/// Most subagents a parent shows directly in the list (`SUBAGENT_LIMIT`, `opencode#68891`).
+/// Ones that need you or are selected still show past the limit; `View all` expands every child
+/// inline (and toggles back via `Show less`).
+pub const SUBAGENT_LIMIT: usize = 3;
+
+/// A `View all N` / `Show less` toggle rendered below the last shown subagent of a parent whose
+/// children would otherwise be capped or filtered (`SessionRow.more`, `opencode#68891`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentMore {
+    pub parent_key: String,
+    pub parent_uid: String,
+    pub count: usize,
+    pub depth: usize,
+    pub expanded: bool,
+}
+
+impl SubagentMore {
+    pub fn element_key(&self) -> String {
+        format!("nav-sub-more-{}-{}", self.parent_uid, self.depth)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -204,11 +189,24 @@ pub struct SessionRow {
     pub selected: bool,
     pub archived: bool,
     pub hidden_until_reply: bool,
+    pub more: Vec<SubagentMore>,
 }
 
 impl SessionRow {
     pub fn uid(&self) -> &str {
         &self.session.uid
+    }
+
+    /// Whether this row supports archive/restore actions: root sessions always do; subagents only
+    /// when locally hidden (never archived independently of their root).
+    pub fn can_archive(&self) -> bool {
+        if self.session.parent_id.is_none() {
+            return true;
+        }
+        self.archived
+            && self.depth == 0
+            && !self.session.archived
+            && (self.hidden_until_reply || self.session.hidden)
     }
 }
 
@@ -251,24 +249,17 @@ pub struct Section {
     pub heading: Option<SectionHeading>,
     pub collapsed: bool,
     pub rows: Vec<Row>,
-    pub total: usize,
     pub more: usize,
     pub hidden_mark: Option<HiddenMark>,
+    /// Every session the section holds, shown or not, by read state (`opencode#69404`).
+    pub unread: Vec<(ServerKey, String)>,
+    pub read: Vec<(ServerKey, String)>,
+    /// Running sessions the section holds; a collapsed Running tray says how many.
+    pub running: usize,
 }
 
 pub struct ListView {
     pub sections: Vec<Section>,
     pub order: Vec<String>,
     pub empty: bool,
-    pub filtered_out: bool,
-}
-
-pub fn more_step(_kind: SectionKind, settings: &NavigationSettings) -> usize {
-    match settings.show {
-        ShowCount::N5 => 5,
-        ShowCount::N10 => 10,
-        ShowCount::N30 => 30,
-        ShowCount::Week => 10,
-        ShowCount::All => usize::MAX / 4,
-    }
 }

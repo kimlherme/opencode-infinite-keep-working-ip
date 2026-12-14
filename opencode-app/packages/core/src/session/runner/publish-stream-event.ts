@@ -1,6 +1,7 @@
-import { type StreamEvent, type ProviderMetadata, type ToolResultValue } from "@opencode/ai/effect"
+import { type StreamEvent, type NativeMetadata, type ToolResultValue } from "@opencode/ai/effect"
 import { isRecord } from "@opencode/util/record"
 import type { Agent } from "@opencode/schema/agent"
+import type { Credential } from "@opencode/schema/credential"
 import type { Model } from "@opencode/schema/model"
 import type { RelativePath } from "@opencode/schema/schema"
 import type { Snapshot } from "@opencode/schema/snapshot"
@@ -15,6 +16,7 @@ import { SessionError } from "@opencode/schema/session-error"
 import { Money } from "@opencode/schema/money"
 import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
+import { LiveText } from "./live-text.js"
 import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { stringify } from "../../tool/runtime.js"
 
@@ -22,7 +24,8 @@ type Input = {
   readonly sessionID: SessionSchema.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
-  readonly providerMetadataKey: string
+  readonly credentialID?: Credential.ID
+  readonly metadataKey: string
   /** The start snapshot, awaited before `Step.Started` so its capture can overlap the provider request. */
   readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
   readonly started: number
@@ -112,6 +115,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     providerExecuted: boolean
     progress?: Tool.Metadata
     input?: InputExcerpt
+    /** Whether input deltas arrived, so a repeated start is no longer just a relay duplicate. */
+    received?: boolean
     malformed?: boolean
   }
   const tools = new Map<string, ToolState>()
@@ -152,6 +157,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       sessionID: input.sessionID,
       agent: input.agent,
       model: input.model,
+      credentialID: input.credentialID,
       assistantMessageID,
       snapshot,
       started: input.started,
@@ -175,7 +181,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       assistantMessageID: yield* startAssistant(),
     })
   })
-  const native = (metadata: ProviderMetadata | undefined) => metadata?.[input.providerMetadataKey]
+  const native = (metadata: NativeMetadata | undefined) => metadata?.[input.metadataKey]
   const fragments = (
     name: string,
     ended: (id: string, value: string, ordinal: number, native?: SessionMessage.Native) => Effect.Effect<void>,
@@ -261,7 +267,11 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     return { start, append, end, flush, publishPending, has: (id: string) => chunks.has(id) }
   }
 
-  const contentFragments = (name: string, events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning) =>
+  const contentFragments = (
+    name: string,
+    events: typeof SessionEvent.Text | typeof SessionEvent.Reasoning,
+    published?: (value: string) => void,
+  ) =>
     fragments(
       name,
       (_id, value, ordinal, native) =>
@@ -282,10 +292,11 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
             ordinal,
             delta: value,
           })
+          published?.(value)
         }),
       true,
     )
-  const text = contentFragments("text", SessionEvent.Text)
+  const text = contentFragments("text", SessionEvent.Text, (value) => LiveText.append(assistantMessageID, value))
   const reasoning = contentFragments("reasoning", SessionEvent.Reasoning)
   const toolInput = fragments("tool input", (id, value) =>
     Effect.gen(function* () {
@@ -320,7 +331,15 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     readonly name: string
     readonly providerExecuted?: boolean
   }) {
-    if (tools.has(event.id)) return yield* Effect.die(new Error(`Duplicate tool input start: ${event.id}`))
+    const open = tools.get(event.id)
+    if (open) {
+      if (open.name !== event.name)
+        return yield* Effect.die(new Error(`Tool input name changed for ${event.id}: ${open.name} -> ${event.name}`))
+      // A relay may repeat a block start before its input arrives. Ignore that duplicate so the
+      // deltas that follow continue the open call; a start after input began is still an invariant error.
+      if (!open.received && toolInput.has(event.id)) return open
+      return yield* Effect.die(new Error(`Duplicate tool input start: ${event.id}`))
+    }
     yield* startAssistant()
     const tool: ToolState = {
       name: event.name,
@@ -374,6 +393,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const flush = Effect.fn("SessionRunner.flush")(function* () {
     if (abandoned) return
     yield* flushFragments()
+    LiveText.clear(assistantMessageID)
     // The finish reason distinguishes invalid JSON from arguments cut off by the output limit.
     for (const [id, tool] of tools) {
       if (!tool.malformed || tool.settled) continue
@@ -453,44 +473,46 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     switch (event.type) {
       case "text-start":
         outputStarted = true
-        const startedTextOrdinal = yield* text.start(event.id, native(event.providerMetadata))
+        const startedTextOrdinal = yield* text.start(event.id, native(event.native))
         yield* publishPendingDeltas()
         yield* bus.publish(SessionEvent.Text.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
           ordinal: startedTextOrdinal,
         })
+        LiveText.set(assistantMessageID, "")
         return
       case "text-delta":
         textChars += event.text.length
         if (event.text.length > 0) lastActivityAt = Date.now()
-        yield* text.append(event.id, event.text, native(event.providerMetadata))
+        yield* text.append(event.id, event.text, native(event.native))
         return
       case "text-end":
         textChars = Math.max(textChars, event.text?.length ?? 0)
         if ((event.text?.length ?? 0) > 0) lastActivityAt = Date.now()
-        yield* text.end(event.id, native(event.providerMetadata), event.text)
+        yield* text.end(event.id, native(event.native), event.text)
+        LiveText.clear(assistantMessageID)
         return
       case "reasoning-start":
         outputStarted = true
-        const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.providerMetadata))
+        const startedReasoningOrdinal = yield* reasoning.start(event.id, native(event.native))
         yield* publishPendingDeltas()
         yield* bus.publish(SessionEvent.Reasoning.Started, {
           sessionID: input.sessionID,
           assistantMessageID: yield* startAssistant(),
           ordinal: startedReasoningOrdinal,
-          native: native(event.providerMetadata),
+          native: native(event.native),
         })
         return
       case "reasoning-delta":
         reasoningChars += event.text.length
         if (event.text.length > 0) lastActivityAt = Date.now()
-        yield* reasoning.append(event.id, event.text, native(event.providerMetadata))
+        yield* reasoning.append(event.id, event.text, native(event.native))
         return
       case "reasoning-end":
         reasoningChars = Math.max(reasoningChars, event.text?.length ?? 0)
         if ((event.text?.length ?? 0) > 0) lastActivityAt = Date.now()
-        yield* reasoning.end(event.id, native(event.providerMetadata), event.text)
+        yield* reasoning.end(event.id, native(event.native), event.text)
         return
       case "tool-input-start":
         outputStarted = true
@@ -506,6 +528,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           toolOutput = true
           lastActivityAt = Date.now()
         }
+        tool.received = true
         yield* toolInput.append(event.id, event.text)
         return
       }
@@ -532,7 +555,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           id: event.id,
           input: asRecord(event.input),
           executed: tool.providerExecuted,
-          native: native(event.providerMetadata),
+          native: native(event.native),
         })
         return
       }
@@ -559,7 +582,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
             error: { type: "tool.execution", message: stringify(event.result.value) },
             ...failureSnapshot(tool),
             executed,
-            native: native(event.providerMetadata),
+            native: native(event.native),
           })
           return
         }
@@ -569,7 +592,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           id: event.id,
           content: hostedContent(event.result),
           executed,
-          native: native(event.providerMetadata),
+          native: native(event.native),
         })
         return
       }
@@ -580,7 +603,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
         stepSettlement = {
           finish: event.reason,
           rawFinish: event.raw,
-          native: native(event.providerMetadata),
+          native: native(event.native),
           usage: event.usage,
         }
         if (event.reason === "content-filter") {
@@ -647,6 +670,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     hasToolCalls: () => tools.size > 0,
     /** Epoch milliseconds of the last character of text or reasoning. Silence, not absence of text. */
     lastActivity: () => lastActivityAt,
+    providerFailed: () => providerFailed,
+    outputStarted: () => outputStarted,
     /** Immutable snapshot of everything recorded for this step so far. */
     record: (): StepRecord => ({
       outputStarted,

@@ -334,6 +334,15 @@ pub(super) async fn stop_psiphon() {
     })
     .await
     .ok();
+    // The borrowed app port is only good while the app answers. Left set after it quits,
+    // `http_port()` kept handing `upstream_url()` a dead port, so every request failed until the
+    // mode was started again.
+    if !tokio::task::spawn_blocking(|| app_port().is_some())
+        .await
+        .unwrap_or(false)
+    {
+        APP_PORT.store(0, Ordering::Relaxed);
+    }
 }
 
 fn next_region(previous: &str) -> String {

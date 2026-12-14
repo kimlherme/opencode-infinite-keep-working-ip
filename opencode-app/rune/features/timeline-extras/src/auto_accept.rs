@@ -3,6 +3,8 @@
 //! it's on, each permission request is answered "once" the moment it's known, pending ones included,
 //! and the permission card stays hidden. Forms and questions still wait for a person.
 
+use std::borrow::Cow;
+
 use opencode_kit::model::Pending;
 use rune::Tx;
 
@@ -11,13 +13,17 @@ use rune::Tx;
 pub trait AutoAcceptHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
     /// Global default auto-accept preference.
     fn auto_accept_default(&self) -> bool;
-    /// Project-specific auto-accept override for `project_id`, if set.
-    fn project_auto_accept(&self, project_id: &str) -> Option<bool>;
+    /// Project-specific auto-accept override for `(scope, project_id)`, if set.
+    fn project_auto_accept(&self, scope: &str, project_id: &str) -> Option<bool>;
     /// Persists a change to the global default auto-accept preference.
     fn set_auto_accept_default(&mut self, on: bool);
     /// Persists a project-specific auto-accept override (`None` resets to the global default).
-    fn set_project_auto_accept_override(&mut self, project_id: &str, on: Option<bool>);
+    fn set_project_auto_accept_override(&mut self, scope: &str, project_id: &str, on: Option<bool>);
 
+    /// Server scope (`"local"` or remote server key) owning `session_id`.
+    fn session_scope(&self, session_id: &str) -> Cow<'_, str>;
+    /// Server scope currently active in this window (used when editing a project outside a session).
+    fn active_scope(&self) -> Cow<'_, str>;
     /// Project ID owning `session_id`, if resolved.
     fn project_id_for_session(&self, session_id: &str) -> Option<&str>;
 
@@ -33,48 +39,62 @@ pub fn set_auto_accept(host: &mut dyn AutoAcceptHost, on: bool) {
     answer_auto_accepted(host);
 }
 
-/// A project's own Auto-accept permissions: on, off, or `None` for the default.
+/// A project's own Auto-accept permissions on the active server: on, off, or `None` for the default.
 pub fn set_project_auto_accept(host: &mut dyn AutoAcceptHost, project: &str, on: Option<bool>) {
-    host.set_project_auto_accept_override(project, on);
+    let scope = host.active_scope().into_owned();
+    set_project_auto_accept_scoped(host, &scope, project, on);
+}
+
+/// A project's own Auto-accept permissions on `scope`: on, off, or `None` for the default.
+pub fn set_project_auto_accept_scoped(host: &mut dyn AutoAcceptHost, scope: &str, project: &str, on: Option<bool>) {
+    host.set_project_auto_accept_override(scope, project, on);
     answer_auto_accepted(host);
 }
 
 /// Whether session `session`'s permission requests are approved without asking: its
-/// project's own setting, else the default (`permissions.autoApproves`).
+/// project's own setting on the session's server scope, else the default (`permissions.autoApproves`).
 pub fn auto_accepts(host: &dyn AutoAcceptHost, session: &str) -> bool {
-    host.project_id_for_session(session)
-        .and_then(|id| host.project_auto_accept(id))
-        .unwrap_or_else(|| host.auto_accept_default())
+    let scope = host.session_scope(session);
+    if scope.contains('\0') {
+        return false;
+    }
+    match host.project_id_for_session(session) {
+        Some(id) if id.contains('\0') => false,
+        Some(id) => host.project_auto_accept(scope.as_ref(), id).unwrap_or_else(|| host.auto_accept_default()),
+        None => host.auto_accept_default(),
+    }
 }
 
-/// The open session's project, which ⇧⌘A and the command act on (`sessionProject`).
-pub fn auto_accept_project(host: &dyn AutoAcceptHost) -> Option<String> {
+/// The open session's `(scope, project_id)`, which ⇧⌘A and the command act on (`sessionProject`).
+fn active_session_target(host: &dyn AutoAcceptHost) -> Option<(Cow<'_, str>, &str)> {
     let id = host.active_session_id()?;
-    host.project_id_for_session(id).map(str::to_owned)
+    let project = host.project_id_for_session(id)?;
+    Some((host.session_scope(id), project))
 }
 
 /// Whether auto-accept is on where ⇧⌘A acts (`autoAccepting`).
 pub fn auto_accepting(host: &dyn AutoAcceptHost) -> bool {
-    match auto_accept_project(host) {
-        Some(p) => host.project_auto_accept(&p).unwrap_or_else(|| host.auto_accept_default()),
+    match active_session_target(host) {
+        Some((scope, p)) => host.project_auto_accept(scope.as_ref(), p).unwrap_or_else(|| host.auto_accept_default()),
         None => host.auto_accept_default(),
     }
 }
 
 /// ⇧⌘A (`toggleAutoAccept`, `use-session-commands.tsx:439-467`): from a session it sets the
-/// project's own choice, back to the default when they match; elsewhere the default. A toast
-/// says what it did.
+/// project's own choice on that session's server scope, back to the default when they match;
+/// elsewhere the default. A toast says what it did.
 pub fn toggle_auto_accept(host: &mut dyn AutoAcceptHost, tx: &mut Tx) {
     use opencode_i18n::t;
     tx.instant();
-    let project = auto_accept_project(host);
+    let target = active_session_target(host).map(|(scope, p)| (scope.into_owned(), p.to_owned()));
+    let has_project = target.is_some();
     let active = !auto_accepting(host);
     let default = host.auto_accept_default();
-    match &project {
+    match &target {
         None => set_auto_accept(host, active),
-        Some(p) => set_project_auto_accept(host, p, (active != default).then_some(active)),
+        Some((scope, p)) => set_project_auto_accept_scoped(host, scope, p, (active != default).then_some(active)),
     }
-    let (title, description) = match (active, project.is_some()) {
+    let (title, description) = match (active, has_project) {
         (false, _) => (t!("toast.permissions.autoaccept.off.title"), t!("toast.permissions.autoaccept.off.description")),
         (true, true) => (t!("toast.permissions.autoaccept.project.title"), t!("toast.permissions.autoaccept.project.description")),
         (true, false) => (t!("toast.permissions.autoaccept.on.title"), t!("toast.permissions.autoaccept.on.description")),

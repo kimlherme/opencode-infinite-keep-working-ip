@@ -1069,6 +1069,9 @@ call :lock_check
 REM v2.22: :lock_check no longer jumps to :quit from inside a called
 REM subroutine (that returned to this caller with an emptied scope). It
 REM sets LOCK_BUSY and returns; the exit happens here, at top level.
+REM Same pattern for a setup/update swapping the install under us: :setup_check
+REM sets LOCK_BUSY (and says why) instead of letting the launch race the installer.
+if not defined LOCK_BUSY call :setup_check
 if not defined LOCK_BUSY goto :ps_go
 if not defined PRESET_MODE goto :quit
 echo opencode-preset: another launcher is running - code 5
@@ -2184,6 +2187,21 @@ echo   OpenCode not found: install it or set the path in OC_APP ^(config^).
 call :pause_key
 goto :menu_loop
 :rl_cmd_ok
+REM Required files, checked at the launch funnel: a half-swapped desktop install
+REM (setup missed by :setup_check, e.g. a manual unzip) has an exe but no app.asar.
+if /i not "%APP_MODE%"=="DESKTOP" goto :rl_files_ok
+if not defined OC_DESKTOP goto :rl_no_files
+if not exist "%OC_DESKTOP%" goto :rl_no_files
+for %%D in ("%OC_DESKTOP%") do set "OC_DESKTOP_DIR=%%~dpD"
+if not exist "%OC_DESKTOP_DIR%resources\app.asar" goto :rl_no_files
+for %%S in ("%OC_DESKTOP_DIR%resources\app.asar") do if "%%~zS"=="0" goto :rl_no_files
+goto :rl_files_ok
+:rl_no_files
+echo.
+echo   Desktop app files are missing or incomplete ^(resources\app.asar^). Reinstall OpenCode, then try again.
+call :pause_key
+goto :menu_loop
+:rl_files_ok
 call :auto_resume
 
 REM Remember the log size before launch, so the watcher and the quota
@@ -6793,6 +6811,25 @@ if not defined LOCKDIR goto :eof
 if not exist "%LOCKDIR%\" goto :eof
 del /f /q "%LOCKDIR%\stamp" >nul 2>&1
 >"%LOCKDIR%\stamp" echo %RANDOM%%RANDOM% %DATE% %TIME%
+goto :eof
+
+REM - a setup/update is swapping the install: do not launch against it -------
+REM Rune setup holds <root>\setup.lock open exclusively (share_mode 0, DELETE_ON_CLOSE)
+REM while it installs; NSIS staging leaves <install>.staging / <install>.update-* dirs.
+REM Either signal means the files under the app are moving, so refuse like a busy lock.
+:setup_check
+set "SETUP_BUSY="
+set "OC_DESKTOP_DIR=%LOCALAPPDATA%\Programs\ai.opencode.desktop"
+if defined OC_DESKTOP for %%D in ("%OC_DESKTOP%") do set "OC_DESKTOP_DIR=%%~dpD"
+set "OC_RUNE_DIR=%LOCALAPPDATA%\Programs\OpenCode Rune"
+"%PSX%" -NoProfile -Command "$busy=$false; foreach($r in @($env:OC_DESKTOP_DIR,$env:OC_RUNE_DIR)){ if(-not $r){ continue }; $lock=Join-Path $r 'setup.lock'; if(Test-Path -LiteralPath $lock){ try{ $fs=[IO.File]::Open($lock,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None); $fs.Close() }catch{ $busy=$true } }; $leaf=Split-Path $r -Leaf; $parent=Split-Path $r; $pats=@(); $pats+=($leaf+'.staging'); $pats+=($leaf+'.update-*'); if($leaf -eq 'OpenCode Rune'){ $pats+='setup-*' }; if(Test-Path -LiteralPath $parent){ foreach($pat in $pats){ if(Get-ChildItem -LiteralPath $parent -Directory -Filter $pat -ErrorAction SilentlyContinue){ $busy=$true } } } }; if($busy){ exit 7 }"
+set "OC_SETUP_RC=%errorlevel%"
+if not "%OC_SETUP_RC%"=="7" goto :eof
+echo.
+echo   A setup or update is running. Let it finish, then start OpenCode.
+echo   ^(its installer is still swapping the app files^).
+set "SETUP_BUSY=1"
+set "LOCK_BUSY=1"
 goto :eof
 
 REM - startup trace: one line per stage, appended to startup.log -----

@@ -8,7 +8,6 @@
 //! save takes an attempt (`machine.ts` `Mutations.renames`), so only the newest answer for a
 //! terminal lands.
 
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use opencode_i18n::t;
@@ -17,6 +16,7 @@ use rune::machine::{Attempt, Effects, Seq};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx};
 use opencode_ui::palette::Pal;
 use opencode_ui::style::UI;
+use rustc_hash::FxHashMap;
 
 use crate::{ContextMenuEntry, ContextMenuSpec, TerminalJob, TerminalSurfaceHost, ops, panel_key, persist};
 
@@ -51,7 +51,7 @@ pub enum Edit {
 pub struct Renames {
     seq: Seq,
     edit: Edit,
-    saving: HashMap<String, (Attempt, (String, bool))>,
+    saving: FxHashMap<String, (Attempt, (String, bool))>,
 }
 
 enum Event {
@@ -85,12 +85,16 @@ impl Renames {
         }
     }
 
+    pub(crate) fn is_renaming_tab(&self, ws: &str, id: &str) -> bool {
+        self.field().is_some_and(|f| f.ws == ws && f.id == id) || self.saving.contains_key(id)
+    }
+
     pub(crate) fn on_typed_field_mut(&mut self) -> Option<&mut TextEdit> {
         let _ = self.step(Event::Typed);
         self.field_mut().map(|f| &mut f.field)
     }
 
-    fn needs_poll(&self) -> bool {
+    pub fn needs_poll(&self) -> bool {
         !matches!(&self.edit, Edit::Idle) && !matches!(&self.edit, Edit::Editing { at } if at.field.focused)
     }
 
@@ -185,10 +189,12 @@ fn close(host: &mut dyn TerminalSurfaceHost, id: &str, tx: &mut Tx) {
     }
 }
 
-/// What the rename field draws from, for a view that redraws only when it changes: the tab and
-/// its field.
+/// What the rename field and mobile touch-bar latch draw from, for a view that redraws only
+/// when they change.
 pub fn stamp(host: &dyn TerminalSurfaceHost, h: &mut impl Hasher) {
-    host.terminal().renaming.field().map(|r| (&r.id, &r.field)).hash(h);
+    let pane = host.terminal();
+    pane.renaming.field().map(|r| (&r.id, &r.field)).hash(h);
+    pane.ctrl_latch.visual_tag().hash(h);
 }
 
 fn on_submit(host: &mut dyn TerminalSurfaceHost, tx: &mut Tx) {
@@ -283,7 +289,7 @@ fn save(host: &mut dyn TerminalSurfaceHost, r: Field, tx: &mut Tx) {
         }
         let before = (tab.title.clone(), tab.custom_title);
         if let Some(t) = &title {
-            tab.title = t.clone();
+            tab.title.clone_from(t);
             tab.custom_title = true;
         }
         before

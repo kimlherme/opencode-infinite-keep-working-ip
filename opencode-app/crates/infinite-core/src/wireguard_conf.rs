@@ -65,11 +65,12 @@ fn js_number(raw: &str) -> f64 {
     if s.is_empty() {
         return 0.0;
     }
-    if let Some((pfx, radix)) = [("0x", 16), ("0b", 2), ("0o", 8)]
+    // `s[..2]` panics when the first character is not ASCII: a value such as `€25` in a pasted
+    // config makes byte 1 the middle of a three-byte character. `get` refuses instead.
+    if let Some((_, radix)) = [("0x", 16), ("0b", 2), ("0o", 8)]
         .into_iter()
-        .find(|(p, _)| s.len() > 2 && s[..2].eq_ignore_ascii_case(p))
+        .find(|(p, _)| s.get(..2).is_some_and(|head| head.eq_ignore_ascii_case(p)))
     {
-        let _ = pfx;
         return u64::from_str_radix(&s[2..], radix)
             .map(|n| n as f64)
             .unwrap_or(f64::NAN);
@@ -213,5 +214,16 @@ mod tests {
             parse_wire_guard_conf(good.replace("51820", "99999")).unwrap()["ok"],
             false
         );
+    }
+
+    #[test]
+    fn a_keepalive_that_starts_with_a_multibyte_character_does_not_panic() {
+        let conf = format!(
+            "[Interface]\nPrivateKey = {KEY}\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = {KEY}\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = €25\n"
+        );
+        let out = parse_wire_guard_conf(conf).unwrap();
+        assert_eq!(out["ok"], true);
+        // Not a number: the value comes back as the NaN marker instead of a sliced-up string.
+        assert_eq!(out["conf"]["peers"][0]["keepalive"]["$num"], "NaN");
     }
 }

@@ -293,6 +293,9 @@ pub enum WorkerMsg {
         ip: String,
         /// The engine's mode now: Auto at startup can pick a route after the view booted.
         mode: String,
+        /// True when a person asked for this check. The 20 s poll reports the same way, and it must
+        /// not clear `busy` or the status line of an action the person started while it ran.
+        manual: bool,
     },
     OptionsSaved {
         auto_rotate: bool,
@@ -887,10 +890,14 @@ pub fn spawn_stop_lock(tx: mpsc::Sender<WorkerMsg>, waker: Option<Waker>) {
             &tx,
             &waker,
             WorkerMsg::IpChecked {
-                ok: checked["ok"].as_bool().unwrap_or(true),
-                message: "Stopped pending connection change".into(),
+                ok: checked["ok"].as_bool().unwrap_or(false),
+                message: match checked["message"].as_str().filter(|s| !s.is_empty()) {
+                    Some(reason) => format!("Stopped pending connection change ({reason})"),
+                    None => "Stopped pending connection change".into(),
+                },
                 ip: checked["ip"].as_str().unwrap_or("").to_string(),
                 mode: current_mode(),
+                manual: true,
             },
         );
     });
@@ -930,7 +937,7 @@ pub fn spawn_stop_rotate_forever(tx: mpsc::Sender<WorkerMsg>, waker: Option<Wake
     });
 }
 
-pub fn spawn_check_ip(tx: mpsc::Sender<WorkerMsg>, waker: Option<Waker>) {
+pub fn spawn_check_ip(tx: mpsc::Sender<WorkerMsg>, waker: Option<Waker>, manual: bool) {
     infinite_core::watch::runtime().spawn(async move {
         match infinite_core::engine::check_ip().await {
             Ok(v) => send_wake(
@@ -941,6 +948,7 @@ pub fn spawn_check_ip(tx: mpsc::Sender<WorkerMsg>, waker: Option<Waker>) {
                     message: v["message"].as_str().unwrap_or("").to_string(),
                     ip: v["ip"].as_str().unwrap_or("").to_string(),
                     mode: current_mode(),
+                    manual,
                 },
             ),
             Err(e) => send_wake(
@@ -951,6 +959,7 @@ pub fn spawn_check_ip(tx: mpsc::Sender<WorkerMsg>, waker: Option<Waker>) {
                     message: e,
                     ip: String::new(),
                     mode: current_mode(),
+                    manual,
                 },
             ),
         }

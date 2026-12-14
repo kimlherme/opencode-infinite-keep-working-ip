@@ -14,6 +14,38 @@ use std::sync::Arc;
 use crate::cache::OutboxCache;
 use crate::{Cmd, Done, Loaded, OutboxRow, Storage, StorageError};
 
+/// Cross-tab lease status for pumping a server's durable outbox.
+/// Always [`Self::Held`] on native (where a single process coordinates via `windows::peer`); on
+/// `wasm32`, serializes per-server pumping across duplicate browser tabs via `navigator.locks`
+/// with a `localStorage` TTL lease fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutboxLease {
+    Held,
+    Contended,
+}
+
+/// Attempts to hold or acquire the exclusive per-server outbox pump lease.
+/// When `Contended`, invokes `wake` once an asynchronous `navigator.locks` acquisition completes.
+pub fn acquire_outbox_lease(server: &str, wake: Option<Box<dyn FnOnce() + Send>>) -> OutboxLease {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web::acquire_lease(server, wake)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (server, wake);
+        OutboxLease::Held
+    }
+}
+
+/// Releases the per-server outbox pump lease once this tab has no active prompts to send.
+pub fn release_outbox_lease(server: &str) {
+    #[cfg(target_arch = "wasm32")]
+    web::release_lease(server);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = server;
+}
+
 /// A prompt's first row, the blobs it names (id, bytes), and the documents removed in the same
 /// transaction (the composer draft the prompt's words left: they're the row's now), each with
 /// the draft journal's revision of the words it held ([`crate::journal::latest`]): the row
@@ -77,7 +109,7 @@ pub(crate) fn cached(outbox: &mut OutboxCache, write: &Written) {
                 Some(r) => *r = row.clone(),
                 None => list.push(row.clone()),
             }
-            list.sort_by_key(|r| r.seq);
+            list.sort_unstable_by(|a, b| a.seq.cmp(&b.seq).then_with(|| a.id.cmp(&b.id)));
         }
         Written::Update { server, id, update } => {
             if let Some(r) = all.get_mut(server).and_then(|l| l.iter_mut().find(|r| r.id == *id)) {

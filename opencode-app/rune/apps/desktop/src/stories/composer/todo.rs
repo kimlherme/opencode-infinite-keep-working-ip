@@ -77,18 +77,18 @@ fn two_at_once(s: &mut App) {
 pub fn set_plan(s: &mut App, input: serde_json::Value) {
     let id = sid(s);
     let Some(t) = s.transcripts.get_mut(&id) else { return };
-    let call = Part::Tool { id: PART.into(), name: "todowrite".into(), status: ToolStatus::Completed, title: String::new(), input, files: Vec::new(), metadata: json!({}) };
+    let call = Part::tool(PART, "todowrite", ToolStatus::Completed, Vec::new(), opencode_kit::model::ToolPayload::new("todowrite", input, json!({})));
     for m in &mut t.messages {
         if let Message::Assistant(a) = m {
-            a.parts.retain(|p| !matches!(p, Part::Tool { id, .. } if id == PART));
+            a.parts.retain(|p| !matches!(p, Part::Tool(t) if &*t.id == PART));
         }
     }
     match t.messages.iter_mut().rev().find_map(|m| if let Message::Assistant(a) = m { Some(a) } else { None }) {
         Some(a) => a.parts.push(call),
-        None => t.messages.push(Message::Assistant(Assistant { id: "msg_story_todos".into(), completed: None, parts: vec![call].into(), ..Default::default() })),
+        None => t.messages.push(Message::Assistant(Assistant { id: "msg_story_todos".into(), completed: None.into(), parts: vec![call].into(), ..Default::default() })),
     }
 }
 
 rune_register::register!(crate::stories::STORY_LIST: crate::stories::Story = [
-    crate::stories::Story::session("Composer/Todo pill", KEYS).knobs(&[crate::todos::GROUP, crate::popover::motion::GROUP]),
+    crate::stories::Story::session("Composer/Todo pill", KEYS).knobs(&[crate::popover::motion::GROUP]),
 ]);

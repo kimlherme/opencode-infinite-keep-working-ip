@@ -222,6 +222,9 @@ pub struct InfiniteState {
     pub booted: bool,
     pub last_token_poll: f64,
     pub last_ip_poll: f64,
+    /// True while a polled `check_ip` is in flight. The gate below is a timestamp, and `check_ip`
+    /// spends up to 28 s in two curls, so a 20 s tick could start a second probe beside the first.
+    pub ip_checking: bool,
     pub pending_sidecar_restart: bool,
     pub agents_md_enabled: bool,
     pub agents_md_custom: bool,
@@ -309,6 +312,7 @@ impl Default for InfiniteState {
             booted: false,
             last_token_poll: 0.0,
             last_ip_poll: 0.0,
+            ip_checking: false,
             pending_sidecar_restart: false,
             agents_md_enabled: false,
             agents_md_custom: false,
@@ -484,7 +488,21 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
             }
             // Started before a Stop: the view already moved on, but the route it left is real.
             // Started before a None that cut in: None put that route down, so None stays on screen.
-            worker::WorkerMsg::ModeResult { generation, .. } if worker::cut_since(generation) => {}
+            worker::WorkerMsg::ModeResult { generation, .. } if worker::cut_since(generation) => {
+                // The action announced `rotating: true` before it noticed the cut (the step emits
+                // its progress, then reads the mode and breaks), and this discarded result is the
+                // only thing that would have closed it. Left set, `bg_rotating` sticks for the rest
+                // of the session: the IP poll stops and the limit trigger refuses to rotate, which
+                // is the opposite of what the Stop or None was asking for. A rotation that is
+                // really live keeps it, because its own result will arrive.
+                if !infinite_core::engine::is_rotating() && !infinite_core::engine::is_recovering() {
+                    st.bg_rotating = false;
+                    st.recovering = false;
+                    st.recovering_session = None;
+                    st.rotation_attempt = 0;
+                    st.rotation_budget = 0;
+                }
+            }
             worker::WorkerMsg::ModeResult { generation, selected, mode, ip, .. }
                 if generation != worker::action_gen() =>
             {
@@ -542,13 +560,30 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
                     }
                 }
             }
-            worker::WorkerMsg::IpChecked { ok, message, ip, mode } => {
-                st.busy = false;
-                st.mode = mode;
-                st.status_ok = Some(ok);
-                if !message.is_empty() {
-                    st.status_message = message;
+            worker::WorkerMsg::IpChecked {
+                ok,
+                message,
+                ip,
+                mode,
+                manual,
+            } => {
+                // The probe is over, whatever it found: the gate above can start the next one now.
+                st.ip_checking = false;
+                // The poll reports on the connection, not on whatever action the person started
+                // while it ran: clearing `busy` here ended a mode switch with the check's status.
+                if manual {
+                    st.busy = false;
+                    st.status_ok = Some(ok);
+                    if !message.is_empty() {
+                        st.status_message = message;
+                    }
+                } else if !st.busy {
+                    st.status_ok = Some(ok);
+                    if !message.is_empty() {
+                        st.status_message = message;
+                    }
                 }
+                st.mode = mode;
                 if !ip.is_empty() {
                     st.current_ip = ip;
                 }
@@ -624,7 +659,9 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
                     st.proxy_input = TextEdit::new(&next);
                     st.proxy_url_input = TextEdit::new("");
                 }
-                st.status_ok = Some(ok);
+                // The download says nothing about the connection: the dot keeps what the last check
+                // found, the same rule OptionsSaved follows. Painted red here, a typo in the list URL
+                // read as "Not connected" while the tunnel was fine.
                 st.status_message = message;
             }
             worker::WorkerMsg::ProvidersResult {
@@ -643,12 +680,13 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
                 }
                 st.provider_status = provider_status;
                 st.providers_note = Some((ok, message.clone()));
-                st.status_ok = Some(ok);
+                // Same rule: a provider save or a sign-in is not a connection check. The note beside
+                // the key fields says what happened; the dot stays with the tunnel.
                 st.status_message = message;
             }
             worker::WorkerMsg::DictateResult { ok, message } => {
                 if !ok && !message.is_empty() {
-                    st.status_ok = Some(false);
+                    // A microphone or permission problem is not a lost connection either.
                     st.status_message = message;
                 }
             }
@@ -675,7 +713,10 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
                 if let Some(rec) = recovering {
                     if rec {
                         st.recovering = true;
-                    } else if !st.busy {
+                    } else if !rotating {
+                        // The rotation this banner describes is over, so the banner is stale even
+                        // when an unrelated action happens to hold `busy`: dropping it there left
+                        // "changing the IP…" up until the next recovery, with the IP already new.
                         st.recovering = false;
                         st.recovering_session = None;
                     }
@@ -712,13 +753,19 @@ pub fn poll(host: &mut dyn InfiniteHost, now: f64, _tx: &mut Tx) -> bool {
             };
             worker::spawn_refresh_tokens(tx, waker.clone());
         }
-        if !host.infinite().busy && !host.infinite().bg_rotating && now - host.infinite().last_ip_poll >= 20.0 {
+        if !host.infinite().busy
+            && !host.infinite().bg_rotating
+            && !host.infinite().ip_checking
+            && now - host.infinite().last_ip_poll >= 20.0
+        {
             let tx = {
                 let st = host.infinite_mut();
                 st.last_ip_poll = now;
+                st.ip_checking = true;
                 st.tx.clone()
             };
-            worker::spawn_check_ip(tx, waker);
+            // A poll, not an action: it must not clear `busy` for whatever the person started.
+            worker::spawn_check_ip(tx, waker, false);
         }
     }
 
@@ -864,7 +911,7 @@ pub fn check_ip_now(host: &mut dyn InfiniteHost) {
         return;
     }
     st.busy = true;
-    worker::spawn_check_ip(st.tx.clone(), waker);
+    worker::spawn_check_ip(st.tx.clone(), waker, true);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

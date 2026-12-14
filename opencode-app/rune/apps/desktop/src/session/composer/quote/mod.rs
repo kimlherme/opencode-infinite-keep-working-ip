@@ -2,7 +2,9 @@
 
 pub use opencode_feature_annotations::quote::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 mod card_stories;
+#[cfg(not(target_arch = "wasm32"))]
 mod stories;
 
 use opencode_kit::client::Server;
@@ -11,9 +13,59 @@ use rune_knobs::Knobs;
 
 use crate::{App, Route, Source};
 
-rune_register::register!(crate::knobs::GROUP_LIST: rune_knobs::Group = [place::GROUP]);
-
 pub(crate) static QUOTE: opencode_kernel::Slot<Quotes> = opencode_kernel::Slot::new();
+
+/// Per-session expanded quote-card sets (`"Show more"` on sent prompts), isolated from global
+/// [`QUOTE`] composer edits so expanding quotes in Session B produces zero stamp changes in
+/// Session A and composer quote drafts never invalidate timeline regions.
+#[derive(Default)]
+pub(crate) struct QuoteMore {
+    open: std::collections::HashSet<String>,
+    session_vers: std::collections::HashMap<String, u64>,
+    fallback: u64,
+}
+
+pub(crate) static QUOTE_MORE: opencode_kernel::Slot<QuoteMore> = opencode_kernel::Slot::new();
+
+pub(crate) fn open_more(app: &mut App, session: Option<&str>, id: String) {
+    if app.kernel.slots.try_untracked(&QUOTE_MORE).is_some_and(|m| m.open.contains(&id)) {
+        return;
+    }
+    let m = app.kernel.slots.get_or_default(&QUOTE_MORE);
+    if m.open.insert(id) {
+        match session.filter(|s| !s.is_empty()) {
+            Some(sid) => {
+                if let Some(v) = m.session_vers.get_mut(sid) {
+                    *v = v.wrapping_add(1);
+                } else {
+                    m.session_vers.insert(sid.to_owned(), 1);
+                }
+            }
+            None => m.fallback = m.fallback.wrapping_add(1),
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn is_more_open(app: &App, id: &str) -> bool {
+    app.kernel.slots.try_untracked(&QUOTE_MORE).is_some_and(|m| m.open.contains(id))
+}
+
+#[inline]
+pub(crate) fn more_session_stamp(app: &App, session: &str) -> u64 {
+    let Some(m) = app.kernel.slots.try_untracked(&QUOTE_MORE) else {
+        return 0;
+    };
+    let sv = m.session_vers.get(session).copied().unwrap_or(0);
+    if m.fallback == 0 {
+        sv
+    } else {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        (sv, m.fallback).hash(&mut h);
+        h.finish()
+    }
+}
 
 impl QuoteHost for App {
     fn quotes(&self) -> &Quotes {
@@ -26,7 +78,7 @@ impl QuoteHost for App {
 
     fn quote_session(&self) -> Option<&str> {
         let Route::Session { id, .. } = &*self.route else { return None };
-        let child = self.session(id).is_some_and(|i| i.parent.is_some());
+        let child = self.session_untracked(id).is_some_and(|i| i.parent.is_some());
         (!child && !self.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() && !self.settings_open()).then_some(id.as_str())
     }
 
@@ -47,12 +99,12 @@ impl QuoteHost for App {
             && self.opening.is_none()
     }
 
-    fn send_quote(&mut self, key: u64, tx: &mut Tx) -> Option<Option<String>> {
-        App::send_quote(self, key, tx)
+    fn send_quote(&mut self, key: u64, from: Option<&str>, tx: &mut Tx) -> Option<Option<String>> {
+        App::send_quote(self, key, from, tx)
     }
 
-    fn send_comment(&mut self, key: u64, tx: &mut Tx) -> Option<Option<String>> {
-        App::send_comment(self, key, false, tx)
+    fn send_comment(&mut self, key: u64, from: Option<&str>, tx: &mut Tx) -> Option<Option<String>> {
+        App::send_comment(self, key, false, from, tx)
     }
 
     fn quote_send_result(&self, id: &str) -> Option<SendResult> {

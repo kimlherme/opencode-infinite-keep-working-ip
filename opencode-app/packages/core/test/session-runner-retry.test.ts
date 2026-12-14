@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { AIError, HttpContext, ProviderInternalError, TransportError } from "@opencode/ai/effect"
+import { AIError, HttpContext } from "@opencode/ai/effect"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
@@ -12,11 +12,11 @@ import { TestClock } from "effect/testing"
 import { it } from "./lib/effect"
 
 const timeout = new AIError({
-  reason: new TransportError({ message: "Timed out", transport: "http", operation: "request", code: "Timeout" }),
+  reason: new AIError.Timeout({ message: "Timed out", operation: "request" }),
 })
-const internal = new AIError({ reason: new ProviderInternalError({ message: "internal" }) })
+const internal = new AIError({ reason: new AIError.Provider({ problem: "internal", message: "internal" }) })
 const dnsFailure = new AIError({
-  reason: new TransportError({
+  reason: new AIError.Network({
     message: "getaddrinfo ENOTFOUND opencode.ai",
     transport: "http",
     operation: "request",
@@ -25,11 +25,25 @@ const dnsFailure = new AIError({
   }),
 })
 const refused = new AIError({
-  reason: new TransportError({
+  reason: new AIError.Network({
     message: "Unable to connect",
     transport: "http",
     operation: "request",
     code: "ECONNREFUSED",
+  }),
+})
+const certificate = new AIError({
+  reason: new AIError.Network({
+    message: "DEPTH_ZERO_SELF_SIGNED_CERT: self signed certificate",
+    transport: "http",
+    operation: "request",
+    code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+  }),
+})
+const freeLimit = new AIError({
+  reason: new AIError.QuotaExceeded({
+    message: "Free usage limit exceeded",
+    body: "FreeUsageLimitError: daily allowance exhausted",
   }),
 })
 
@@ -39,7 +53,7 @@ const input = (cause: AIError) => ({
   agent: Agent.ID.make("build"),
   model: Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }),
   hook: () => Effect.void,
-  retry: SessionRunnerRetry.isRetryable(cause),
+  retry: cause.isRetryable,
 })
 
 // Decisions for `count` consecutive failures of the same cause within one step.
@@ -90,6 +104,44 @@ describe("SessionRunnerRetry.policy", () => {
     }),
   )
 
+  it.effect("doesn't retry a certificate failure even when the transport marks it retryable", () =>
+    Effect.gen(function* () {
+      expect(certificate.isRetryable).toBe(true)
+      const policy = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"))
+      expect((yield* policy({ ...input(certificate), retry: true })).retry).toBe(false)
+    }),
+  )
+
+  it.effect("retries a free-limit failure once on the fallback model, then stops", () =>
+    Effect.gen(function* () {
+      const policy = yield* SessionRunnerRetry.policy(
+        SessionSchema.ID.make("ses_retry"),
+        "deepseek/deepseek-chat",
+      )
+      const first = yield* policy(input(freeLimit))
+      expect(first).toEqual({
+        retry: true,
+        attempt: 2,
+        delay: 0,
+        model: Model.Ref.make({
+          providerID: Provider.ID.make("deepseek"),
+          id: Model.ID.make("deepseek-chat"),
+        }),
+      })
+      // The fallback model running out ends the step instead of looping providers.
+      expect((yield* policy(input(freeLimit))).retry).toBe(false)
+    }),
+  )
+
+  it.effect("doesn't fall back without a spec, or when the spec names the current model", () =>
+    Effect.gen(function* () {
+      const off = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"), "")
+      expect((yield* off(input(freeLimit))).retry).toBe(false)
+      const same = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"), "provider/model")
+      expect((yield* same(input(freeLimit))).retry).toBe(false)
+    }),
+  )
+
   it.effect("doesn't spend the general allowance on an unreachable host", () =>
     Effect.gen(function* () {
       const policy = yield* SessionRunnerRetry.policy(SessionSchema.ID.make("ses_retry"))
@@ -101,12 +153,31 @@ describe("SessionRunnerRetry.policy", () => {
   )
 })
 
+describe("SessionRunnerRetry.freeFallbackModel", () => {
+  const current = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
+
+  test("parses <providerID>/<modelID>, keeping slashes inside the model id", () => {
+    expect(SessionRunnerRetry.freeFallbackModel("deepseek/deepseek-chat", current)).toEqual(
+      Model.Ref.make({ providerID: Provider.ID.make("deepseek"), id: Model.ID.make("deepseek-chat") }),
+    )
+    expect(SessionRunnerRetry.freeFallbackModel("prov/a/b", current)?.id).toEqual(Model.ID.make("a/b"))
+  })
+
+  test("rejects empty, bare, and same-model specs", () => {
+    expect(SessionRunnerRetry.freeFallbackModel("", current)).toBeUndefined()
+    expect(SessionRunnerRetry.freeFallbackModel("deepseek", current)).toBeUndefined()
+    expect(SessionRunnerRetry.freeFallbackModel("/model", current)).toBeUndefined()
+    expect(SessionRunnerRetry.freeFallbackModel("provider/", current)).toBeUndefined()
+    expect(SessionRunnerRetry.freeFallbackModel("provider/model", current)).toBeUndefined()
+  })
+})
+
 describe("ModelRetry.retryOneShot", () => {
   it.effect("doesn't replay a call whose response was cut off by the network going down", () =>
     Effect.gen(function* () {
       let calls = 0
       const cutOff = new AIError({
-        reason: new TransportError({
+        reason: new AIError.Network({
           message: "Network is down",
           transport: "http",
           operation: "read",
@@ -122,7 +193,7 @@ describe("ModelRetry.retryOneShot", () => {
     Effect.gen(function* () {
       let calls = 0
       const cutOff = new AIError({
-        reason: new TransportError({
+        reason: new AIError.Network({
           message: "Connection lost while reading the response: ECONNRESET",
           transport: "http",
           operation: "read",
@@ -143,5 +214,9 @@ describe("toSessionError", () => {
       message: "Can't reach opencode.ai. Check the network connection. (getaddrinfo ENOTFOUND opencode.ai)",
     })
     expect(toSessionError(refused)).toEqual({ type: "provider.transport", message: "Unable to connect" })
+  })
+
+  test("explains the stale trust store on a certificate failure", () => {
+    expect(toSessionError(certificate).message).toContain("opencode service restart")
   })
 })

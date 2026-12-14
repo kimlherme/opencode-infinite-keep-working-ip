@@ -4,17 +4,15 @@ import {
   AIError,
   AssistantMessage,
   StreamEvent,
-  LanguageModel,
   Message,
   SystemPart,
   ToolDefinition,
-  TransportError,
   Usage,
   type LLMRequest,
+  type StreamOptions,
 } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestAI, TestLLM } from "@opencode/ai/testing"
-import type { StreamOptions } from "@opencode/ai/route"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -60,13 +58,18 @@ import { asc, eq } from "drizzle-orm"
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
+import { languageModel } from "../../ai/test/lib/model"
 
 const requests: LLMRequest[] = []
 const options: Array<StreamOptions | undefined> = []
 let instruction: string | Instructions.Unavailable = "Initial context"
 const sessionID = SessionSchema.ID.make("ses_generate_test")
 
-const model = LanguageModel.make({ id: "generate-model", provider: "test", route: OpenAIChat.route })
+const model = languageModel({
+  id: "generate-model",
+  provider: "test",
+  api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+})
 const client = TestAI.layer({
   stream: () => Stream.die(new Error("unused")),
   generate: (request, requestOptions) =>
@@ -365,7 +368,9 @@ it.effect(
       )
       expect(instructionUpdates).toHaveLength(1)
       expect(instructionUpdates?.[0]).toContain("Changed context")
-      expect(instructionUpdates?.[0]).toContain("tools.captured.lookup(): Promise<string>")
+      expect(instructionUpdates?.[0]).toContain(
+        "Other tools (look up the signature with `search(...)` before calling):\n- tools.captured.lookup // Captured Code Mode catalog",
+      )
       expect(userTexts(requests[0])).toEqual(["Existing durable context", "Summarize privately"])
       expect(
         requests[0]?.messages.flatMap((message) =>
@@ -429,7 +434,7 @@ it.effect(
       expect(requests[0]?.system.map((part) => part.text)).toContain("Answer briefly.")
       expect(userTexts(requests[0])).toEqual(["[redacted]"])
       expect(requests[0]?.maxTokens).toBe(32)
-      expect(requests[0]?.providerOptions).toEqual({ reasoningEffort: "low" })
+      expect(requests[0]?.native).toEqual({ reasoningEffort: "low" })
     }),
   { timeout: 15_000 },
 )
@@ -445,7 +450,7 @@ it.effect("regenerates a failed partial answer without mutating Session history"
     yield* llm.push(
       TestLLM.failAfter(
         new AIError({
-          reason: new TransportError({ message: "Disconnected", transport: "http", operation: "read" }),
+          reason: new AIError.Network({ message: "Disconnected", transport: "http", operation: "read" }),
         }),
         StreamEvent.textStart({ id: "failed" }),
         StreamEvent.textDelta({ id: "failed", text: "Discard this" }),
@@ -467,7 +472,7 @@ it.effect("regenerates a failed partial answer without mutating Session history"
     expect(yield* durableState(db, sessionID)).toEqual(before)
     // The retried attempt counts once.
     expect(recordedUsage(usageBefore, yield* usageState(db, sessionID))).toHaveLength(1)
-  }).pipe(Effect.provide(TestLLM.testLayer())),
+  }).pipe(Effect.provide(TestLLM.layer())),
 )
 
 it.effect(

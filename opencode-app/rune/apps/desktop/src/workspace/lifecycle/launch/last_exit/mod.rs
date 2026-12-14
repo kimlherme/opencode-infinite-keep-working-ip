@@ -27,14 +27,18 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(unsafe_code))]
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+mod codec;
 #[cfg(not(target_arch = "wasm32"))]
 mod os;
 #[cfg(windows)]
 mod place;
 
-const MAGIC: u32 = 0x4558_5431; // "EXT1"
+pub(crate) use codec::{decode_record, encode_record};
+pub use codec::hash_session;
+#[cfg(not(target_arch = "wasm32"))]
+use codec::decode_raw_fields;
+
 pub(super) const SKIP_MAGIC: u32 = 0x534B_4950; // "SKIP"
-const VERSION: u16 = 1;
 pub const RECORD_BYTES: usize = 64;
 pub(super) const SKIP_BYTES: usize = 16;
 
@@ -124,112 +128,6 @@ pub fn step(state: &mut State, event: Event) -> Option<Effect> {
     }
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
-pub fn hash_session(id: &str) -> u64 {
-    if id.is_empty() {
-        return 0;
-    }
-    let mut h = 0xCBF2_9CE4_8422_2325u64;
-    for &b in id.as_bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01B3);
-    }
-    h | 1
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn encode_record(
-    tag: u8,
-    flags: u8,
-    code: u32,
-    pid: u32,
-    requested_bytes: u64,
-    avail_commit_bytes: u64,
-    seq: u64,
-    session_hash: u64,
-    consecutive: u32,
-) -> [u8; RECORD_BYTES] {
-    let mut buf = [0u8; RECORD_BYTES];
-    buf[0..4].copy_from_slice(&MAGIC.to_le_bytes());
-    buf[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    buf[6] = tag;
-    buf[7] = flags;
-    buf[8..12].copy_from_slice(&code.to_le_bytes());
-    buf[12..16].copy_from_slice(&pid.to_le_bytes());
-    buf[16..24].copy_from_slice(&requested_bytes.to_le_bytes());
-    buf[24..32].copy_from_slice(&avail_commit_bytes.to_le_bytes());
-    buf[32..40].copy_from_slice(&seq.to_le_bytes());
-    buf[40..48].copy_from_slice(&session_hash.to_le_bytes());
-    buf[48..52].copy_from_slice(&consecutive.to_le_bytes());
-    let sum = crc32(&buf[0..60]);
-    buf[60..64].copy_from_slice(&sum.to_le_bytes());
-    buf
-}
-
-pub(super) type RawFields = (u8, u8, u32, u32, u64, u64, u64, u64, u32);
-
-pub(super) fn decode_raw_fields(buf: &[u8; RECORD_BYTES]) -> Option<RawFields> {
-    if u32::from_le_bytes(buf[0..4].try_into().ok()?) != MAGIC {
-        return None;
-    }
-    if u16::from_le_bytes(buf[4..6].try_into().ok()?) != VERSION {
-        return None;
-    }
-    if u32::from_le_bytes(buf[60..64].try_into().ok()?) != crc32(&buf[0..60]) {
-        return None;
-    }
-    Some((
-        buf[6],
-        buf[7],
-        u32::from_le_bytes(buf[8..12].try_into().ok()?),
-        u32::from_le_bytes(buf[12..16].try_into().ok()?),
-        u64::from_le_bytes(buf[16..24].try_into().ok()?),
-        u64::from_le_bytes(buf[24..32].try_into().ok()?),
-        u64::from_le_bytes(buf[32..40].try_into().ok()?),
-        u64::from_le_bytes(buf[40..48].try_into().ok()?),
-        u32::from_le_bytes(buf[48..52].try_into().ok()?),
-    ))
-}
-
-fn decode_record(buf: &[u8; RECORD_BYTES], opened_home: bool) -> Option<(Previous, u64)> {
-    let (tag, flags, code, pid, requested_bytes, avail_commit_bytes, seq, session_hash, consecutive) =
-        decode_raw_fields(buf)?;
-    let reason = match tag {
-        TAG_CLEAN => return Some((Previous::Clean, seq)),
-        TAG_RUNNING => return Some((Previous::Interrupted { pid, seq }, seq)),
-        TAG_OUT_OF_MEMORY => Reason::OutOfMemory,
-        TAG_STACK_OVERFLOW => Reason::StackOverflow,
-        TAG_FATAL => Reason::Fatal,
-        _ => return None,
-    };
-    Some((
-        Previous::Ended {
-            reason,
-            flags,
-            code,
-            pid,
-            requested_bytes,
-            avail_commit_bytes,
-            seq,
-            session_hash,
-            consecutive: consecutive.max(1),
-            opened_home,
-        },
-        seq,
-    ))
-}
-
 /// Readiness of `<data>/last-exit.bin` when a window polls for the previous session's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PollPrevious {
@@ -252,11 +150,11 @@ pub fn note_restoring_session(_id: &str) {}
 #[cfg(target_arch = "wasm32")]
 pub fn take_skip_restore(_id: &str) -> bool { false }
 #[cfg(target_arch = "wasm32")]
-pub fn mark_restore_settled(_id: &str) {}
-#[cfg(target_arch = "wasm32")]
 pub fn set_active_session(_id: Option<&str>) {}
 #[cfg(target_arch = "wasm32")]
 pub fn poll_previous() -> PollPrevious { PollPrevious::Taken }
+#[cfg(target_arch = "wasm32")]
+pub fn peek_previous() -> Option<Previous> { None }
 #[cfg(target_arch = "wasm32")]
 pub fn poll_debug_drill() {}
 
@@ -272,9 +170,10 @@ mod imp {
     use std::thread::ThreadId;
 
     use super::os::{
-        EncodedPaths, close_raw, commit_short_and_avail, install_os_hooks, into_raw_fd, open_file,
-        open_raw_emergency, raw_pid, read_raw, reserve_main_stack_guarantee, write_raw,
-        write_skip_sentinel,
+        EncodedPaths, LeaseProbe, close_raw, commit_short_and_avail, encode_fault_record,
+        install_os_hooks, into_raw_fd, is_valid_raw_fd, open_file, open_raw_emergency, pid_alive,
+        raw_pid, read_raw, reserve_main_stack_guarantee, try_lock_profile_lease, write_raw,
+        write_raw_truncate_emergency, write_skip_sentinel,
     };
     use super::{
         Effect, Event, FLAG_HEAP_ALLOC, FLAG_PANIC, PollPrevious, Previous, RECORD_BYTES,
@@ -289,6 +188,12 @@ mod imp {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     pub(super) static TERMINAL_RECORDED: AtomicBool = AtomicBool::new(false);
     pub(super) static TENTATIVE_PANIC: AtomicBool = AtomicBool::new(false);
+    /// Pre-resolved profile ownership flags read lock-free inside POSIX signal handlers
+    /// without calling `flock` or any non-async-signal-safe syscall.
+    #[cfg(unix)]
+    static PROFILE_OWNED: AtomicBool = AtomicBool::new(false);
+    #[cfg(unix)]
+    static STARTUP_LEASE_FREE: AtomicBool = AtomicBool::new(false);
 
     /// Session restoration tracking for breaking consecutive restore crash loops.
     static RESTORING_HASH: AtomicU64 = AtomicU64::new(0);
@@ -374,7 +279,17 @@ mod imp {
         ARMED.call_once(|| {
             MAIN_TID.set(std::thread::current().id()).ok();
             if let Some(dir) = crate::dirs::data() {
-                PATHS.set(EncodedPaths::new(dir.join("last-exit.bin"), dir.join("skip-restore.bin"))).ok();
+                PATHS
+                    .set(EncodedPaths::new(
+                        dir.join("last-exit.bin"),
+                        dir.join("skip-restore.bin"),
+                        dir.join("opencode.sqlite-boot"),
+                    ))
+                    .ok();
+                #[cfg(unix)]
+                if matches!(try_lock_profile_lease(), LeaseProbe::Held(_)) {
+                    STARTUP_LEASE_FREE.store(true, Ordering::Release);
+                }
             }
             #[cfg(windows)]
             super::place::arm(crate::dirs::logs());
@@ -416,11 +331,29 @@ mod imp {
         if SKIPPED_HASH.load(Ordering::Acquire) == want {
             return true;
         }
-        if opencode_storage::holds_profile() == Some(false) {
+        let holds = opencode_storage::holds_profile();
+        if is_blocked_by_peer(holds) {
             return false;
         }
         let Some(paths) = PATHS.get() else { return false };
         if !paths.skip.exists() {
+            return false;
+        }
+        let lease = if holds.is_none() {
+            match try_lock_profile_lease() {
+                LeaseProbe::Held(guard) => Some(guard),
+                LeaseProbe::Busy | LeaseProbe::Unchecked
+                    if opencode_storage::holds_profile() != Some(true) =>
+                {
+                    return false;
+                }
+                LeaseProbe::Busy | LeaseProbe::Unchecked => None,
+            }
+        } else {
+            None
+        };
+        if is_blocked_by_peer(opencode_storage::holds_profile()) {
+            drop(lease);
             return false;
         }
         let matched = std::fs::read(&paths.skip).ok().is_some_and(|b| {
@@ -434,6 +367,7 @@ mod imp {
             RESTORE_SETTLED.store(true, Ordering::Release);
             eprintln!("last-exit: skipped restoring session {id} after 2 consecutive closes; opening Home");
         }
+        drop(lease);
         matched
     }
 
@@ -470,6 +404,8 @@ mod imp {
             *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = State::Closed { seq: 0 };
             return;
         }
+        #[cfg(unix)]
+        PROFILE_OWNED.store(true, Ordering::Release);
         if let Some(parent) = Path::new(&paths.record).parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -523,7 +459,7 @@ mod imp {
         };
         if let Some(Effect::WriteClean { seq }) = effect {
             let fd = RECORD_FD.load(Ordering::Acquire);
-            if fd != -1 && !TERMINAL_RECORDED.load(Ordering::Acquire) {
+            if is_valid_raw_fd(fd) && !TERMINAL_RECORDED.load(Ordering::Acquire) {
                 if let Some(paths) = PATHS.get() {
                     std::fs::remove_file(&paths.skip).ok();
                 }
@@ -545,7 +481,72 @@ mod imp {
         }
     }
 
+    /// Non-destructively returns the previous session's exit record once `<data>/last-exit.bin`
+    /// has been opened, without mutating `taken`. Used by `Export Logs`.
+    pub fn peek_previous() -> Option<Previous> {
+        let guard = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match *guard {
+            State::Active { previous, .. } => Some(previous),
+            State::Unopened | State::Closed { .. } => None,
+        }
+    }
+
+    fn is_blocked_by_peer(holds: Option<bool>) -> bool {
+        holds == Some(false) || (holds.is_none() && opencode_storage::held_by_another_copy())
+    }
+
+    /// Strictly async-signal-safe entry point for Unix `sigaction` fault handlers: verifies
+    /// ownership via pre-populated atomics (`PROFILE_OWNED`, `STARTUP_LEASE_FREE`,
+    /// `holds_profile`) and never calls `flock` or any non-async-signal-safe syscall.
+    #[cfg(unix)]
+    pub(super) fn record_fault_signal(tag: u8, flags: u8, code: u32, requested: u64, avail: u64) {
+        let holds = opencode_storage::holds_profile();
+        if is_blocked_by_peer(holds) {
+            return;
+        }
+        let owned = holds == Some(true) || PROFILE_OWNED.load(Ordering::Acquire);
+        if !owned && !STARTUP_LEASE_FREE.load(Ordering::Acquire) {
+            return;
+        }
+        write_fault_record(holds, tag, flags, code, requested, avail, true);
+    }
+
     pub(super) fn record_fault(
+        tag: u8,
+        flags: u8,
+        code: u32,
+        requested: u64,
+        avail: u64,
+        terminal: bool,
+    ) {
+        let mut holds = opencode_storage::holds_profile();
+        if is_blocked_by_peer(holds) {
+            return;
+        }
+        let lease = if holds.is_none() {
+            match try_lock_profile_lease() {
+                LeaseProbe::Held(guard) => Some(guard),
+                LeaseProbe::Busy | LeaseProbe::Unchecked
+                    if opencode_storage::holds_profile() != Some(true) =>
+                {
+                    return;
+                }
+                LeaseProbe::Busy | LeaseProbe::Unchecked => None,
+            }
+        } else {
+            None
+        };
+        holds = opencode_storage::holds_profile();
+        if is_blocked_by_peer(holds) {
+            drop(lease);
+            return;
+        }
+        write_fault_record(holds, tag, flags, code, requested, avail, terminal);
+        drop(lease);
+    }
+
+    fn write_fault_record(
+        holds: Option<bool>,
         tag: u8,
         flags: u8,
         code: u32,
@@ -561,35 +562,51 @@ mod imp {
             return;
         }
 
-        // A second copy's fault isn't the profile's record (`open_once`); nor one before the
-        // storage has decided whose the profile is.
-        if opencode_storage::holds_profile() != Some(true) {
-            return;
-        }
         let mut fd = RECORD_FD.load(Ordering::Acquire);
         let mut prev_tag = PREV_TAG.load(Ordering::Acquire);
         let mut prev_hash = PREV_HASH.load(Ordering::Acquire);
         let mut prev_cons = PREV_CONSECUTIVE.load(Ordering::Acquire);
         let mut seq = SEQ.load(Ordering::Acquire);
+        let self_pid = raw_pid();
 
         let mut opened_temp = false;
-        if fd == -1 || fd == 0 {
-            fd = open_raw_emergency();
-            if fd == -1 || fd == 0 {
-                return;
-            }
-            opened_temp = true;
-            if !PREV_LOADED.load(Ordering::Acquire) {
-                let mut existing = [0u8; RECORD_BYTES];
-                if read_raw(fd, &mut existing)
-                    && let Some((pt, _, _, _, _, _, pseq, psh, pcons)) = decode_raw_fields(&existing)
-                {
-                    prev_tag = pt;
-                    prev_hash = psh;
-                    prev_cons = pcons;
-                    seq = pseq.wrapping_add(1);
+        let mut use_truncate_write = false;
+        if !is_valid_raw_fd(fd) {
+            if PREV_LOADED.load(Ordering::Acquire) {
+                use_truncate_write = true;
+            } else {
+                fd = open_raw_emergency();
+                if is_valid_raw_fd(fd) {
+                    opened_temp = true;
+                    let mut existing = [0u8; RECORD_BYTES];
+                    if read_raw(fd, &mut existing)
+                        && let Some((pt, _, _, ppid, _, _, pseq, psh, pcons)) =
+                            decode_raw_fields(&existing)
+                    {
+                        if holds.is_none()
+                            && pt == TAG_RUNNING
+                            && ppid != 0
+                            && ppid != self_pid
+                            && pid_alive(ppid)
+                        {
+                            close_raw(fd);
+                            if !terminal {
+                                TENTATIVE_PANIC.store(false, Ordering::Release);
+                            }
+                            return;
+                        }
+                        prev_tag = pt;
+                        prev_hash = psh;
+                        prev_cons = pcons;
+                        seq = pseq.wrapping_add(1);
+                    } else {
+                        seq = 1;
+                    }
+                } else if holds == Some(true) {
+                    seq = seq.max(1);
+                    use_truncate_write = true;
                 } else {
-                    seq = 1;
+                    return;
                 }
             }
         }
@@ -606,10 +623,24 @@ mod imp {
             1
         };
 
-        let buf = encode_record(tag, flags, code, raw_pid(), requested, avail, seq, session_hash, consecutive);
-        write_raw(fd, &buf);
-        if opened_temp {
-            close_raw(fd);
+        let buf = encode_fault_record(
+            tag,
+            flags,
+            code,
+            self_pid,
+            requested,
+            avail,
+            seq,
+            session_hash,
+            consecutive,
+        );
+        if use_truncate_write {
+            write_raw_truncate_emergency(&buf);
+        } else {
+            write_raw(fd, &buf);
+            if opened_temp {
+                close_raw(fd);
+            }
         }
         if restoring && session_hash != 0 && consecutive >= 2 {
             write_skip_sentinel(tag, session_hash);
@@ -681,5 +712,6 @@ mod imp {
 #[cfg(not(target_arch = "wasm32"))]
 pub use imp::{
     OomGuard, alloc_failed, init_hooks, mark_clean, mark_restore_settled, note_restoring_session,
-    poll_debug_drill, poll_previous, presented, set_active_session, take_skip_restore,
+    peek_previous, poll_debug_drill, poll_previous, presented, set_active_session,
+    take_skip_restore,
 };

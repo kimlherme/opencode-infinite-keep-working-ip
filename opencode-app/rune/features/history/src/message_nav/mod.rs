@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use opencode_kit::model::{Message, Transcript};
-use rune::{KeyEvent, LiveRegion, ScrollPos, Tx};
+use rune::{KeyEvent, LiveRegion, Tx};
 use session_view::timeline::{Projection, RowContent, turn_of, turn_words};
 
 pub use jump::{JUMP_OVERLAY_ID, JumpState};
@@ -52,6 +52,10 @@ pub trait MessageNavHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays
     fn timeline_at_end(&self, _session: &str) -> bool {
         false
     }
+    /// Current vertical scroll offset of `session`'s timeline, read from quiet drawn rects.
+    fn timeline_scroll_offset(&self, _session: &str) -> f32 {
+        0.0
+    }
     /// Whether older messages remain unloaded above the loaded slice of `session`.
     fn more_above(&self, _session: &str) -> bool {
         false
@@ -62,6 +66,11 @@ pub trait MessageNavHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays
     }
     /// Requests the next older page of messages for `session` toward a jump target.
     fn read_toward_place(&mut self, _session: &str, _tx: &mut Tx) {}
+
+    /// Active server key the window is currently checked out on (scopes off-thread history loads).
+    fn active_server(&self) -> opencode_kit::servers::ServerKey {
+        opencode_kit::servers::ServerKey::sidecar()
+    }
 
     /// Spawns off-thread history loading (`jump::fetch_history`) and delivers the resulting
     /// [`jump::HistoryReply`] via [`jump::apply_history_reply`]. Returns `false` if spawning failed.
@@ -93,14 +102,13 @@ pub trait MessageNavHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays
 /// Where the session's timeline is, and the prompt a step chose.
 #[derive(Default)]
 pub struct MessageNav {
-    /// The timeline region's rect in window points, from its last layout.
-    pub view: Option<[f32; 4]>,
+    /// The timeline region's rect in window points, from its last layout (interior-mutable so
+    /// `on_layout_tx` updates during pane drags never bump the tracked slot version).
+    pub view: Cell<Option<[f32; 4]>>,
     /// The session page's rect, from its last layout: Desktop's timeline scroll view runs under
     /// the composer to the page's bottom, and Find centres a match in that (`find::seek_active`).
-    pub page: Option<[f32; 4]>,
+    pub page: Cell<Option<[f32; 4]>>,
     pub cursor: Cursor,
-    /// The open timeline's scroll offset, as its viewport last reported it.
-    offset: Rc<Cell<f32>>,
 }
 
 /// The prompt a step chose: Desktop's `TimelineCursorState` (`session/timeline/cursor-machine.ts:
@@ -198,11 +206,6 @@ impl MessageNav {
         }
     }
 
-    /// Records the open timeline's scroll offset (chained onto its viewport's watch).
-    pub fn watch(&self) -> impl Fn(ScrollPos) + 'static {
-        let offset = self.offset.clone();
-        move |at| offset.set(at.offset[1])
-    }
 }
 
 /// Steps `offset` prompts from the one in view.
@@ -226,7 +229,7 @@ pub fn prepare_navigate(host: &mut dyn MessageNavHost, offset: i32, tx: &mut Tx)
         jump_by(host, &sid, Some(current), offset, tx);
         return None;
     }
-    let Some([x, y, w, _]) = host.message_nav().view else {
+    let Some([x, y, w, _]) = host.message_nav().view.get() else {
         jump_by(host, &sid, None, offset, tx);
         return None;
     };
@@ -273,7 +276,7 @@ fn jump_by(host: &mut dyn MessageNavHost, sid: &str, current: Option<String>, of
     let scroll = format!("scroll-{sid}");
     if target == end {
         drop(step(&mut host.message_nav_mut().cursor, Event::Cleared));
-        tx.scroll_to_bottom_instant(scroll);
+        tx.scroll_to_y(scroll, f32::MAX);
         return;
     }
     let (prompt, row) = list[target as usize].clone();
@@ -283,7 +286,7 @@ fn jump_by(host: &mut dyn MessageNavHost, sid: &str, current: Option<String>, of
     let more = host.more_above(sid);
     let words = host.transcript(sid).and_then(|t| {
         t.messages.iter().enumerate().find_map(|(i, m)| match m {
-            Message::User { id, text } if *id == prompt => Some(turn_words(turn_of(t, i), more, text)),
+            Message::User { id, text } if *id == prompt => Some(text.with_str(|s| turn_words(turn_of(t, i), more, s))),
             _ => None,
         })
     });
@@ -345,7 +348,7 @@ pub fn poll(host: &mut dyn MessageNavHost, tx: &mut Tx) -> bool {
         drop(step(&mut host.message_nav_mut().cursor, Event::Cleared));
         return false;
     }
-    let offset = host.message_nav().offset.get();
+    let offset = host.timeline_scroll_offset(&session);
     // Under the sticky header and its 16 pt fade (`session-identity-header.tsx:56` `pb-4`: 48 + 16,
     // `cursor.ts:128-131`'s `sticky.offsetHeight`). Placing `u-{id}/bubble` there lands the first
     // prompt at `scrollTop = 0` and later prompts directly below the fade regardless of turn gap.

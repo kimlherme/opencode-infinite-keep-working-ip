@@ -1,8 +1,8 @@
-﻿# Rune version
+# Rune version
 
 The Rune desktop is the native shell: the window, the tabs, the menus and the Infinite bar are drawn by Rust (`rune`), and the OpenCode engine runs beside it as a bundled CLI sidecar on the loopback interface. There is no Chromium and no Electron runtime.
 
-- Current: **2.64.0**.
+- Current: **2.65.0**.
 - Windows: `OpenCode-Infinite-Rune-Setup.exe` (installer with in-app updates; about 500 MB installed).
 - Linux: `opencode-rune-linux-x64` (202 MB, portable).
 - macOS: not built; it needs a Mac to compile.

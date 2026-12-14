@@ -8,7 +8,7 @@
 //! to, so a run finishing while it stays open is reported too.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use opencode_kernel::Slot;
@@ -17,6 +17,7 @@ use opencode_kit::model::SessionInfo;
 use opencode_kit::servers::ServerKey;
 use opencode_kit::wire_error::{WireError, WireKind};
 use rune::Tx;
+use rustc_hash::FxHashMap;
 
 use crate::{App, Route, Source};
 
@@ -161,7 +162,7 @@ impl Report {
 thread_local! {
     /// Per server and root session, shared by every window (they all run on the UI thread), so a
     /// failed report retries whichever window is looking.
-    static REPORTS: RefCell<HashMap<(ServerKey, String), Report>> = RefCell::new(HashMap::new());
+    static REPORTS: RefCell<FxHashMap<(ServerKey, String), Report>> = RefCell::new(FxHashMap::default());
 }
 
 fn dispatch(s: &mut App, root: &str, event: Event) {
@@ -190,14 +191,98 @@ fn send(s: &App, root: &str, idle: i64, attempt: u32) -> bool {
     writes.send(Write::Tracked { ticket, write: Box::new(Write::View { session: root.to_owned(), idle }) }).is_ok()
 }
 
+/// Bounded per-`Tracked::id(&sessions)` capacity for UI-thread-shared `.viewed`-only bump counts.
+const MAX_VIEWED_BUMP_CELLS: usize = 128;
+
+thread_local! {
+    /// Per-`Tracked::id(&sessions)` counter of pure `SessionInfo.viewed`-only version bumps so
+    /// plugin `Sessions.Changed` / `Dep::Sessions` sweeps (which never read `.viewed`) stay warm
+    /// across `session_viewed::mark` and `"session.viewed"` SSE echoes while still advancing on
+    /// every other `sessions` mutation or server checkout swap.
+    static VIEWED_BUMPS: RefCell<VecDeque<(u64, u64, u64)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+fn record_viewed_only_bump(id: u64, before: u64, after: u64) {
+    let delta = after.wrapping_sub(before);
+    if delta == 0 {
+        return;
+    }
+    VIEWED_BUMPS.with_borrow_mut(|entries| {
+        if let Some(pos) = entries.iter().position(|(cid, _, _)| *cid == id) {
+            let (_, last_ver, bumps) = &mut entries[pos];
+            if before < *last_ver {
+                entries.swap_remove_back(pos);
+            } else {
+                *last_ver = after;
+                *bumps = bumps.wrapping_add(delta);
+            }
+        } else {
+            if entries.len() >= MAX_VIEWED_BUMP_CELLS {
+                entries.pop_front();
+            }
+            entries.push_back((id, after, delta));
+        }
+    });
+}
+
+enum ViewedVersionLookup {
+    Hit(u64),
+    Stale(usize),
+    Miss,
+}
+
+/// Effective `(Tracked::id, version)` of `app.sessions` with pure `.viewed`-only bumps subtracted.
+/// Any non-`.viewed` mutation advances the returned version; server swaps change `Tracked::id`.
+pub(crate) fn sessions_version_excluding_viewed(app: &App) -> (u64, u64) {
+    let id = rune::Tracked::id(&app.sessions);
+    let ver = rune::Tracked::version(&app.sessions);
+    let lookup = VIEWED_BUMPS.with_borrow(|entries| {
+        let Some(pos) = entries.iter().position(|(cid, _, _)| *cid == id) else {
+            return ViewedVersionLookup::Miss;
+        };
+        let (_, last_ver, bumps) = entries[pos];
+        if ver >= last_ver {
+            ViewedVersionLookup::Hit(ver.wrapping_sub(bumps))
+        } else {
+            ViewedVersionLookup::Stale(pos)
+        }
+    });
+    match lookup {
+        ViewedVersionLookup::Hit(effective) => (id, effective),
+        ViewedVersionLookup::Stale(pos) => {
+            VIEWED_BUMPS.with_borrow_mut(|entries| {
+                entries.swap_remove_back(pos);
+            });
+            (id, ver)
+        }
+        ViewedVersionLookup::Miss => (id, ver),
+    }
+}
+
+/// Updates `s.sessions[idx].viewed` in place, keeping cost, lineage, and plugin-visible
+/// `Sessions.Changed` versions stable.
+pub(crate) fn set_viewed_at(s: &mut App, idx: usize, viewed: opencode_kit::model::OptTimestamp) {
+    let id = rune::Tracked::id(&s.sessions);
+    let before = rune::Tracked::version(&s.sessions);
+    s.write_session_meta_at(idx, |info| info.viewed = viewed);
+    let after = rune::Tracked::version(&s.sessions);
+    record_viewed_only_bump(id, before, after);
+}
+
 /// Reports `id`'s root as viewed up to its latest idle mark when it isn't viewed up to it yet
 /// (`markViewed`). The window shows it read at once.
 pub fn mark(s: &mut App, id: &str) {
     let root = s.root_of(id).to_owned();
-    let Some(idle) = s.session(&root).filter(|i| i.unread()).and_then(|i| i.idle) else { return };
+    crate::notifications::seen(s, &root);
+    let Some(idle) = s.session(&root).filter(|i| i.unread()).and_then(|i| i.idle.get()) else { return };
+    let cell_id = rune::Tracked::id(&s.sessions);
+    let before = rune::Tracked::version(&s.sessions);
     for info in s.sessions.iter_mut().filter(|i| i.id == root) {
-        info.viewed = Some(idle);
+        info.viewed = opencode_kit::model::OptTimestamp::some(idle);
     }
+    let after = rune::Tracked::version(&s.sessions);
+    crate::session_cost::record_non_cost_lineage_bump(s, cell_id, before, after);
+    record_viewed_only_bump(cell_id, before, after);
     crate::windows::peer::touch(s);
     if matches!(*s.source, Source::Live { .. }) && s.fixture_run.stage.is_none() {
         dispatch(s, &root, Event::View { idle });
@@ -237,6 +322,28 @@ thread_local! {
     static RETRY_WAKE: std::cell::Cell<RetryWake> = const { std::cell::Cell::new(RetryWake::Idle) };
 }
 
+/// Non-swapping O(1) tri-state readiness probe for parked servers (`session_viewed::poll_retries`),
+/// surfacing future deadlines via `DueAt` so multi-server `RETRY_WAKE` never strands a server.
+pub(crate) fn parked_readiness(
+    server: &opencode_kit::servers::ServerKey,
+    now_ms: i64,
+    now_inst: rune::time::Instant,
+) -> crate::tick::ParkedReadiness {
+    use crate::tick::ParkedReadiness;
+    REPORTS.with_borrow(|reports| {
+        let mut earliest: Option<i64> = None;
+        for ((k, _), r) in reports {
+            if k == server && let Some(due) = r.due() {
+                if due <= now_ms {
+                    return ParkedReadiness::ReadyNow;
+                }
+                earliest = Some(earliest.map_or(due, |e| e.min(due)));
+            }
+        }
+        earliest.map_or(ParkedReadiness::Idle, |due| ParkedReadiness::from_ms_due(due, now_ms, now_inst))
+    })
+}
+
 /// Each frame on a checked-out server: sends the reports whose retry is due.
 pub fn poll_retries(s: &mut App, tx: &mut Tx) {
     let server = crate::servers::runtime::active(s);
@@ -273,7 +380,8 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     poll_retries(s, tx);
     let current = crate::servers::runtime::current();
     // The browser build gets no window focus events; its page is the window.
-    let focused = cfg!(target_arch = "wasm32") || s.window.focused;
+    // Settings covers the routed session, so leave it unread until Settings closes.
+    let focused = (cfg!(target_arch = "wasm32") || s.window.focused) && !s.settings_open() && !s.window.is_settings();
     let ready = crate::session_menu::unread::ready(s);
     let (has_session, needs_step, unread) = {
         let session = match &*s.route {
@@ -308,6 +416,9 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let unread = if opened { s.session(s.root_of(&id)).is_some_and(SessionInfo::unread) } else { unread };
     if unread {
         mark(s, &id);
+    } else if opened {
+        let root = s.root_of(&id).to_owned();
+        crate::notifications::seen(s, &root);
     }
     opened || unread
 }

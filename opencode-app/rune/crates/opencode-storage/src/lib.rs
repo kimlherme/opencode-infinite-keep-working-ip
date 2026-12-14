@@ -5,9 +5,9 @@
 //! - **Reads come from memory.** [`Storage::open`] hydrates what the first frame draws in one
 //!   read transaction; everything else loads on the storage thread when asked ([`Lookup::Pending`]).
 //! - **Writes go behind.** A write updates memory at once and queues a row: `state` and window
-//!   frames coalesce for 250 ms, documents for 500 ms (Desktop's `WriteBehind`,
-//!   [`machine::write_behind`]). Outbox rows and plugin enable/trust are Tier 0: committed with
-//!   `synchronous = FULL` before their callback runs.
+//!   frames coalesce for 2 s, documents, previews and caches for 5 s (Desktop's `WriteBehind`,
+//!   [`machine::write_behind`]). Outbox admission/updates and plugin enable/trust are Tier 0:
+//!   committed with `synchronous = FULL` before their callback runs.
 //! - **Flush hooks** ([`Storage::flush`]) land every queued row on hide, close, quit, session
 //!   end and update restart; a flush with nothing queued touches nothing.
 
@@ -52,14 +52,15 @@ pub mod native;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub use boot_packet::{BootPacket, BootSource};
-pub use cache::Lookup;
+pub use cache::{ColdRead, Lookup};
 pub use model::{FlushReason, FlushReport, ImportGroup, OutboxAttachment, OutboxRow, WindowFrame};
-pub use outbox::{OutboxBuild, OutboxEntry, OutboxPut, OutboxRead, OutboxStore, OutboxUpdate};
+pub use outbox::{OutboxBuild, OutboxEntry, OutboxLease, OutboxPut, OutboxRead, OutboxStore, OutboxUpdate, acquire_outbox_lease, release_outbox_lease};
 pub use plugins::{HOST_KEY_PREFIX, PluginRecord, PluginStore};
-pub use stores::{CacheStore, DocumentStore, PreviewStore, StateStore, WindowStore};
+pub use stores::{CacheStore, DocumentStore, PreviewStore, StateClaim, StateStore, WindowStore};
 
 /// Why writes to the database fail, while they keep failing: the disk is full, or something else
 /// (the error's words). What failed stays in memory and is written again once a write succeeds
@@ -72,6 +73,12 @@ pub enum WriteTrouble {
 }
 
 static TROUBLE: Mutex<Option<WriteTrouble>> = Mutex::new(None);
+static TROUBLE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic generation bumped whenever [`write_trouble`] transitions.
+pub fn write_trouble_generation() -> u64 {
+    TROUBLE_GEN.load(Ordering::Acquire)
+}
 
 /// The trouble writes are in now: `None` once the last write succeeded.
 pub fn write_trouble() -> Option<WriteTrouble> {
@@ -105,7 +112,18 @@ pub const IN_USE: &str = "another copy of OpenCode has this profile open";
 /// the disk is full.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn note_write(error: Option<(String, bool)>) {
-    *TROUBLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = error.map(|(why, full)| if full { WriteTrouble::DiskFull } else { WriteTrouble::Failed(why) });
+    let next = error.map(|(why, full)| {
+        if full {
+            WriteTrouble::DiskFull
+        } else {
+            WriteTrouble::Failed(why)
+        }
+    });
+    let mut guard = TROUBLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *guard != next {
+        *guard = next;
+        TROUBLE_GEN.fetch_add(1, Ordering::Release);
+    }
 }
 
 // The same names on both targets: what differs is behind the backend.
@@ -122,7 +140,8 @@ pub use web::{BootReport, Opening, StorageConfig, desktop_recent_tabs};
 /// `opencode.sqlite` in `data`, the legacy files there (and the updater's in `updates`) imported
 /// for the cut-over `groups`, a fresh profile seeded from Desktop's `official` folders; the old
 /// files' server addresses are classified with `sidecar` (the app's own server's). Web: the
-/// browser's stores; the folders mean nothing there.
+/// browser's stores (`sidecar`'s active URL qualifies `"sidecar"` IndexedDB keys so `?server=A`
+/// and `?server=B` never collide); the folders mean nothing there.
 pub struct AppStorage {
     pub data: Option<std::path::PathBuf>,
     pub updates: Option<std::path::PathBuf>,
@@ -149,6 +168,10 @@ pub type Done = Box<dyn FnOnce(Result<(), StorageError>) + Send>;
 pub type PreviewRead = Box<dyn FnOnce(Option<(i64, Vec<u8>)>) + Send>;
 /// Runs on the storage thread once a load put its rows in memory: wake the UI with it.
 pub type Loaded = Box<dyn FnOnce() + Send>;
+
+/// Thread name of the native storage writer thread (shared with `StateStore::get`'s deadlock guard).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WRITER_THREAD: &str = "opencode-storage";
 
 /// The `state` namespaces the first frame draws, carried whole in the boot record and hydrated
 /// at open: the window list and app settings (`opencode.settings`), the app-wide keys
@@ -179,6 +202,9 @@ pub fn is_lazy_plugin_namespace(name: &str) -> bool {
 /// plugin value its plugin slice may carry (any session's: which sessions show changes too).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn in_boot_record(name: &str, key: &str) -> bool {
+    if name.starts_with("opencode.window.") {
+        return !boot_packet::LAZY_KEYS.contains(&key);
+    }
     is_boot_namespace(name)
         || (name.starts_with("plugin.")
             && !is_lazy_plugin_namespace(name)
@@ -218,14 +244,33 @@ pub(crate) use outbox::OutboxOp;
 
 /// What the stores send the storage thread (or the web backend).
 pub(crate) enum Cmd {
-    State { name: String, key: String, value: Option<Arc<str>> },
+    State { name: String, key: String, value: Option<Arc<str>>, seq: u64 },
     ClearState { name: String },
+    #[cfg(not(target_arch = "wasm32"))]
+    GetState { name: String, key: String, done: Box<dyn FnOnce(ColdRead) + Send> },
+    #[cfg(not(target_arch = "wasm32"))]
+    ClaimState {
+        name: String,
+        key: String,
+        value: Arc<str>,
+        can_claim: Box<dyn FnOnce(Option<&str>) -> bool + Send>,
+        gate: Arc<std::sync::atomic::AtomicU8>,
+        done: Box<dyn FnOnce(StateClaim) + Send>,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    ReleaseStateClaim {
+        name: String,
+        key: String,
+        expected: String,
+        done: Box<dyn FnOnce(bool) + Send>,
+    },
     /// `rev`: the draft journal's revision of this text (0 for a document it doesn't record).
     Doc {
         key: String,
         value: Option<Arc<str>>,
         #[cfg(not(target_arch = "wasm32"))]
         rev: u64,
+        seq: u64,
     },
     Blob { id: String, data: Arc<[u8]> },
     Window { id: String, frame: Option<WindowFrame> },
@@ -238,9 +283,12 @@ pub(crate) enum Cmd {
     Preview { server: String, session: String, value: Option<(i64, Arc<[u8]>)> },
     GetPreview { server: String, session: String, done: PreviewRead },
     Cache { key: String, value: Option<(i64, Arc<[u8]>)> },
-    GetCache { key: String, version: i64, done: Box<dyn FnOnce(Option<Vec<u8>>) + Send> },
+    GetCache { key: String, min_version: i64, max_version: i64, done: Box<dyn FnOnce(Option<Vec<u8>>) + Send> },
     /// Commit the state, document and window rows set so far at the storage thread's next turn.
     CommitSoon,
+    /// Release SQLite's idle page-cache memory without starting a parked writer thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    ShrinkMemory,
 }
 
 pub(crate) const BUFFER_STATE: u8 = 1;
@@ -331,6 +379,28 @@ impl Storage {
         self.send(Cmd::CommitSoon);
     }
 
+    /// Whether the document key index is ready (always `true` on native and in-memory storage;
+    /// on `wasm32`, `true` once IndexedDB `index_documents` finishes or IDB fails permanently).
+    pub fn docs_index_ready(&self) -> bool {
+        self.cache().docs_index == cache::DocsIndex::Ready
+    }
+
+    /// Invokes `wake` once [`Self::docs_index_ready`] becomes `true` (immediately if ready).
+    pub fn on_docs_index_ready(&self, wake: Loaded) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.docs_index_ready() {
+                wake();
+                return;
+            }
+            self.inner.backend.on_docs_index_ready(wake);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            wake();
+        }
+    }
+
     /// The first frame is on screen: the work that waited for it (removing imported files, the
     /// first-run seed from Desktop's database, the blob sweep's clock) starts on the storage
     /// thread. `done` runs there once a seed put new rows in memory.
@@ -340,7 +410,86 @@ impl Storage {
 
     /// Flushes and stops the writer. The database closes; later writes stay in memory only.
     pub fn close(&self) -> FlushReport {
-        self.inner.backend.close()
+        let report = self.inner.backend.close();
+        self.cache().loading_state.clear();
+        report
+    }
+
+    /// Non-blocking approximate heap bytes held in the in-memory read cache (`0` if contended).
+    pub fn cache_estimated_bytes(&self) -> usize {
+        self.inner.cache.try_lock().map_or(0, |c| c.estimated_bytes())
+    }
+
+    /// Evicts clean, delivered `Doc::Present` entries back to `Doc::Stored`, clean lazy plugin
+    /// `StateVal::Present` entries (e.g. `plugin.terminal`), and clean boot-only
+    /// `rune.dev`/`plugins.contributions` rows back to `StateVal::Stored` (window namespaces stay
+    /// resident so window-close snapshots never block on SQLite), drops empty forgotten window
+    /// namespaces, shrinks over-allocated maps, and asynchronously asks a running SQLite writer
+    /// thread to release idle page-cache memory. Never downgrades loaded state namespaces to
+    /// `Unloaded` and never blocks on SQLite or cache contention.
+    pub fn trim_cold(&self) -> usize {
+        let evict_docs = self.inner.backend.evictable_docs();
+        let evict_state = self.inner.backend.evictable_state();
+        let freed = self.inner.cache.try_lock().map_or(0, |mut c| {
+            let mut n = c.trim_cold(evict_docs, evict_state);
+            if evict_state {
+                n = n.saturating_add(c.trim_cold_global_boot_rows());
+            }
+            n
+        });
+        if evict_docs {
+            self.inner.backend.shrink_memory();
+        }
+        freed
+    }
+
+    /// Evicts one clean cold boot row (`name`, `key`) from the in-memory read cache back to
+    /// `StateVal::Stored`, preserving its key and backing storage copy for future launches.
+    pub fn evict_cold_state(&self, name: &str, key: &str) -> usize {
+        if !self.inner.backend.evictable_state() {
+            return 0;
+        }
+        self.inner.cache.try_lock().map_or(0, |mut c| c.evict_cold_row(name, key))
+    }
+
+    pub(crate) fn tracks_dirty_docs(&self) -> bool {
+        self.inner.backend.tracks_dirty_docs()
+    }
+
+    pub(crate) fn tracks_dirty_state(&self) -> bool {
+        self.inner.backend.tracks_dirty_state()
+    }
+
+    pub(crate) fn read_state_cold(&self, name: &str, key: &str) -> ColdRead {
+        self.inner.backend.read_state_cold(name, key)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_backing(&self) -> bool {
+        self.inner.backend.has_backing()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn claim_state_sync(
+        &self,
+        name: &str,
+        key: &str,
+        value: Arc<str>,
+        can_claim: Box<dyn FnOnce(Option<&str>) -> bool + Send>,
+    ) -> StateClaim {
+        self.inner.backend.claim_state_sync(name, key, value, can_claim)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn release_state_claim_sync(&self, name: &str, key: &str, expected: &str) -> bool {
+        self.inner.backend.release_state_claim_sync(name, key, expected)
+    }
+
+    /// Approximate SQLite memory usage in bytes: exact `sqlite3_memory_used()` when
+    /// `count_sqlite_memory()` is active on native, otherwise a non-blocking pragma-derived
+    /// page-cache estimate (`0` for in-memory or `wasm32` storage).
+    pub fn sqlite_memory_bytes(&self) -> usize {
+        self.inner.backend.sqlite_memory_bytes()
     }
 
     pub(crate) fn cache(&self) -> MutexGuard<'_, cache::Cache> {
@@ -369,4 +518,13 @@ pub fn with_storage(op: StorageOp) {
     if let Some(run) = RUNNER.get() {
         run(op);
     }
+}
+
+/// Evicts cold lazy plugin rows, clean `rune.dev`/`plugins.contributions`, and clean hydrated
+/// documents from the host's storage read cache via the registered storage runner (no-op if not
+/// configured or in-memory).
+pub fn trim_cold() {
+    with_storage(Box::new(|s| {
+        let _ = s.trim_cold();
+    }));
 }

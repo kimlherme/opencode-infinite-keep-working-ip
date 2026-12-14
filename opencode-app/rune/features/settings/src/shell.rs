@@ -7,7 +7,7 @@
 use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::popup::{self, Item, Menu, MenuButton as _, PopupHost};
-use rune::{Color, Drag, El, Icon, Phase, PointerButton, Tx, col, el, icon, row, text};
+use rune::{Color, Drag, El, Phase, PointerButton, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 use opencode_ui::palette::Pal;
 
@@ -18,13 +18,20 @@ use crate::search;
 /// `tabs-v2-trigger`: 13 on 16 at 440, -0.04 tracking.
 const TAB: rune::TextStyle = opencode_ui::style::UI;
 const BACK: rune::TextStyle = opencode_ui::style::UI;
-/// A page row's hover (`settings-nav-groups` `tabs-v2-trigger-wrapper`: 120 ms ease-in-out).
-const NAV_FADE: rune::Anim = rune::Anim::new(rune::Curve::tween(0.12, rune::Easing::EASE_IN_OUT));
+/// A page row's hover lands immediately with no hover fade.
+const NAV_FADE: rune::Anim = opencode_ui::style::INSTANT;
 
 /// `RootSettings`'s groups: client preferences, server pages, plugin pages and about.
 pub fn groups(s: &dyn SettingsHost) -> Vec<Vec<Page>> {
     let client = vec![Page::General, Page::Appearance, Page::Notifications, Page::Shortcuts];
-    let mut server = vec![Page::Providers, Page::Models, Page::Extensions, Page::Projects, Page::Worktrees, Page::Servers];
+    let mut server = vec![Page::Providers, Page::Models];
+    if s.settings().model_roles() {
+        server.push(Page::Roles);
+    }
+    if s.env_secrets_flag(&s.settings_pages().server.key) == Some(true) {
+        server.push(Page::Secrets);
+    }
+    server.extend([Page::Extensions, Page::Projects, Page::Worktrees, Page::Servers]);
     let mut plugins = Vec::new();
     let mut last = Vec::new();
     for p in s.plugin_pages() {
@@ -49,10 +56,10 @@ pub fn label(s: &dyn SettingsHost, page: &Page) -> String {
     }
 }
 
-fn glyph(s: &dyn SettingsHost, page: &Page) -> &'static Icon {
+fn glyph(s: &dyn SettingsHost, page: &Page) -> rune::IconSource {
     match page {
-        Page::Plugin(id) => s.plugin_pages().into_iter().find(|p| p.id == *id).map_or(&ic::EXTENSIONS, |p| p.icon),
-        other => other.icon(),
+        Page::Plugin(id) => s.plugin_pages().into_iter().find(|p| p.id == *id).map_or_else(|| (&ic::EXTENSIONS).into(), |p| p.icon),
+        other => other.icon().into(),
     }
 }
 
@@ -61,7 +68,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, (width, heigh
     // `.settings-panel` (`padding-inline: 4px`) is the rows' container.
     let narrow = width > 0.0 && width < 800.0;
     crate::note_panel_width(if narrow { width - 8.0 } else { 0.0 }, s.narrow_sm());
-    let content = pages::view(s, p);
+    let content = content_region(s, p);
     // The whole screen scrolls with no bar, as Desktop hides it.
     let screen = |inner: El| {
         opencode_ui::scroller::scroller("settings").hidden(
@@ -110,6 +117,8 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, (width, heigh
     let pad_start = 0.0;
     let pad_end = 12.0;
     let margin = (12.0 + 16.0 * t, -4.0 * t);
+    let nav_w = rail_w - pad_start - pad_end;
+    let nav_inputs = nav_region_inputs(s, p, nav_w, height);
     let rail = col()
         .key("settings-sidebar")
         .w(rail_w)
@@ -118,7 +127,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, (width, heigh
         .pl(pad_start)
         .pr(pad_end)
         .sticky_top(0.0)
-        .child(nav(s, p, rail_w - pad_start - pad_end, height));
+        .child(rune::region_with("settings-nav", nav_inputs, || nav(s, p, nav_w, height)));
     let page = col().key("settings-content").grow(1.0).shrink().min_w(0.0).max_w(728.0).ml(margin.0).mr(margin.1).child(content);
     col()
         .key("settings-page")
@@ -131,23 +140,155 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, (width, heigh
         .child(screen(row().w_full().px(24.0).justify_center().child(row().w_full().max_w(1056.0 - 48.0).items_start().child(rail).child(page))))
 }
 
-/// `.settings-nav`: Back / pop-out header, search, then page groups (`navigation.tsx`, `opencode#67759`).
+/// Isolates non-plugin Settings pages inside `rune::region_with("settings-content-body", ...)`
+/// so background plugin ticks (such as `plugin:updater` advancing `settings_surfaces_version`)
+/// reuse the built page without rebuilding heavy native pages like Models or Shortcuts.
+fn content_region<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
+    let page = pages::resolved_page(s);
+    if pages::page_uses_plugin_surfaces(&page) {
+        return col().key("settings-content-body").w_full().child(pages::view(s, p));
+    }
+    let inputs = content_region_inputs(s, p, &page);
+    // Omit inner `.key(...)`: `rune::region_with` keys the returned wrapper with `"settings-content-body"`.
+    rune::region_with("settings-content-body", inputs, || col().w_full().child(pages::view(s, p)))
+}
+
+/// Untracked inputs for `"settings-content-body"`: palette/readability, wrap/compact layout,
+/// locale, scale, pointer mode, per-server inventory/availability, keymap overrides, plugin
+/// command catalog epoch, font epoch, theme registry generation, worktree sandboxes, minute
+/// timestamps, scroller gutters, and About metadata.
+fn content_region_inputs(s: &dyn SettingsHost, p: &Pal, page: &Page) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    use opencode_servers::settings::Availability;
+
+    let mut h = DefaultHasher::new();
+    (
+        pages::pal_key(p),
+        (crate::rows_wrap(), crate::compact()),
+        opencode_i18n::locale().id(),
+        opencode_ui::scroller::device_scale().to_bits(),
+        (opencode_ui::style::touch_controls(), opencode_ui::style::hover_none(), opencode_ui::style::settled_software()),
+        page,
+    )
+        .hash(&mut h);
+    if page.per_server() {
+        (s.local_server_disabled(), s.local_server_forced_disabled(), s.can_toggle_local_server()).hash(&mut h);
+        let servers = s.servers_inventory();
+        servers.len().hash(&mut h);
+        for srv in &servers {
+            let avail = match &srv.availability {
+                Availability::Ready { health, .. } => (0u8, None, health.as_ref()),
+                Availability::Starting => (1u8, None, None),
+                Availability::Unauthorized { .. } => (2u8, None, None),
+                Availability::Unreachable { reason, .. } => (3u8, Some(*reason), None),
+            };
+            (&srv.key, &srv.name, srv.connection.as_ref().map(|c| c.is_local_builtin()), avail).hash(&mut h);
+        }
+    }
+    match page {
+        Page::Providers => s.now_minute_ms().hash(&mut h),
+        Page::Worktrees => (opencode_kit::model::project_sandboxes_version(), s.now_minute_ms()).hash(&mut h),
+        Page::Project(_, tab) => {
+            opencode_kit::model::project_sandboxes_version().hash(&mut h);
+            match tab {
+                pages::project::Tab::General => rune::text::font_epoch().hash(&mut h),
+                pages::project::Tab::Worktrees => s.now_minute_ms().hash(&mut h),
+                pages::project::Tab::Extensions => {}
+            }
+        }
+        Page::Appearance => (
+            opencode_ui::themes::generation(),
+            opencode_ui::scroller::gutter("settings-theme-picker-scroll") > 0.0,
+            s.active_renderer(),
+            s.is_settled_software(),
+        )
+            .hash(&mut h),
+        Page::Shortcuts => (
+            opencode_ui::keymap::overrides::version(),
+            s.commands_catalog_version(),
+            rune::text::font_epoch(),
+        )
+            .hash(&mut h),
+        Page::Experimental => opencode_ui::keymap::overrides::version().hash(&mut h),
+        Page::About => {
+            let info = s.about_info();
+            (
+                &info.version,
+                info.other_contributors,
+                opencode_ui::scroller::gutter("settings-about-notices") > 0.0,
+            )
+                .hash(&mut h);
+        }
+        _ => {}
+    }
+    h.finish()
+}
+
+/// Narrow untracked + structural inputs for `"settings-nav"` so plugin body ticks (such as
+/// `plugin:updater` advancing `updater::revision_untracked` or its own surface version) reuse the
+/// built navigation rail without rebuilding it.
+fn nav_region_inputs(s: &dyn SettingsHost, p: &Pal, width: f32, height: f32) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut h = DefaultHasher::new();
+    let pages = s.settings_pages();
+    (
+        (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
+        (width.to_bits(), height.to_bits()),
+        opencode_i18n::locale().id(),
+        opencode_ui::scroller::device_scale().to_bits(),
+        (opencode_ui::style::touch_controls(), opencode_ui::style::hover_none()),
+        (
+            opencode_ui::scroller::gutter("settings-nav-groups") > 0.0,
+            opencode_ui::scroller::gutter("settings-results-scroll") > 0.0,
+        ),
+        s.is_settings_window(),
+        &pages.page,
+        s.settings().model_roles(),
+        s.env_secrets_flag(&pages.server.key),
+        pages::servers::count(s) > 1,
+    )
+        .hash(&mut h);
+    let plugin_tabs = s.plugin_pages();
+    plugin_tabs.len().hash(&mut h);
+    for meta in &plugin_tabs {
+        (&meta.id, &meta.title, meta.in_about_group, meta.in_server_group).hash(&mut h);
+        match &meta.icon {
+            rune::IconSource::Static(ic) => (0u8, ic.name).hash(&mut h),
+            rune::IconSource::Dynamic(ic) => (1u8, ic.view().to_bits(), ic.body()).hash(&mut h),
+        }
+    }
+    let searching = search::active(s);
+    searching.hash(&mut h);
+    if searching {
+        (
+            &pages.find.query.text,
+            pages.find.query.focused,
+            pages.find.highlighted.as_deref(),
+            pages.find.selected.as_deref(),
+            opencode_ui::keymap::overrides::version(),
+        )
+            .hash(&mut h);
+        for item in s.plugin_search_entries() {
+            (&item.owner, &item.page, &item.id, &item.title, &item.description, &item.keywords).hash(&mut h);
+        }
+        for srv in s.servers_inventory() {
+            (&srv.key, &srv.name, srv.availability.can_index()).hash(&mut h);
+        }
+        for proj in s.projects() {
+            (&proj.id, &proj.name, &proj.directory).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// `.settings-nav`: Back button, search, then page groups (`navigation.tsx`, `opencode#67970`).
 /// A project's pages have Back to projects and their tabs, without the search.
 fn nav<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, width: f32, height: f32) -> El {
     let is_project = matches!(s.settings_pages().page, Page::Project(..));
     let show_back = is_project || !s.is_settings_window();
-    let can_pop_out = s.can_pop_out_settings();
-    let header = (show_back || can_pop_out).then(|| {
-        row()
-            .key("settings-nav-header")
-            .w_full()
-            .center_y()
-            .justify_between()
-            .gap(8.0)
-            .mb(28.0)
-            .child(if show_back { back_button::<H>(p, is_project) } else { el() })
-            .children(can_pop_out.then(|| pop_out_button::<H>(p)))
-    });
+    let header = show_back.then(|| back_button::<H>(p, is_project).mb(28.0));
     if let Page::Project(dir, _) = &s.settings_pages().page {
         let dir = dir.clone();
         let tabs = pages::project::Tab::ALL
@@ -229,7 +370,7 @@ fn nav_item<H: SettingsHost + 'static>(s: &H, p: &Pal, page: &Page) -> El {
         .hover(if on { p.layer3 } else { p.layer1 })
         .hover_group()
         .hover_motion(NAV_FADE, NAV_FADE)
-        .on_press_tx(move |s: &mut H, tx: &mut Tx| press_nav_item(s, &to, tx))
+        .on_press(move |s: &mut H, tx: &mut Tx| press_nav_item(s, &to, tx))
         .on_drag(move |s: &mut H, d: &mut Drag, tx: &mut Tx| drag_nav_item(s, &pressed, d, tx))
         .child(icon(glyph(s, page), 16.0).color(ink).group_color(p.text))
         .child(text(label).font(TAB).color(ink).group_color(p.text).truncate())
@@ -262,7 +403,7 @@ fn back_button<H: SettingsHost + 'static>(p: &Pal, project: bool) -> El {
         .focus_default(p)
         .hover_group_focus()
         .hover(p.layer1)
-        .on_press_tx(move |s: &mut H, tx: &mut Tx| press_back(s, project, tx))
+        .on_press(move |s: &mut H, tx: &mut Tx| press_back(s, project, tx))
         .child(icon(&ic::ARROW_LEFT, 16.0).mirror_in_rtl().color(p.muted).group_color(p.text))
         .child(text(words).font(BACK).color(p.muted).group_color(p.text))
 }
@@ -287,31 +428,10 @@ fn pick_narrow_page(host: &mut dyn SettingsHost, picked: Option<&str>, tx: &mut 
     }
 }
 
-/// Pop-out Settings icon button (`navigation.tsx`, `opencode#67759`): 28 x 28 ghost-muted
-/// button with `square-arrow-top-right` icon and "Open in new window" tooltip.
-fn pop_out_button<H: SettingsHost + 'static>(p: &Pal) -> El {
-    let label = t!("settings.openInNewWindow");
-    el().key("settings-pop-out")
-        .role("button")
-        .label_static(label)
-        .help(label)
-        .size(28.0, 28.0)
-        .center()
-        .radius(6.0)
-        .focus_default(p)
-        .hover_group_focus()
-        .hover(p.layer1)
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
-            s.pop_out_settings(tx);
-        })
-        .child(icon(&ic::SQUARE_ARROW_TOP_RIGHT, 16.0).color(p.icon_muted).group_color(p.icon))
-}
-
-/// `.settings-mobile-nav`: Back on the bar's start, pop-out and the open page's menu at its end.
+/// `.settings-mobile-nav`: Back on the bar's start, the open page's menu at its end.
 fn narrow_bar<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, inset: f32) -> El {
     let is_project = matches!(s.settings_pages().page, Page::Project(..));
     let show_back = is_project || !s.is_settings_window();
-    let can_pop_out = s.can_pop_out_settings();
     let current = label(s, &s.settings_pages().page);
     let trigger = row()
         .key("settings-mobile-menu")
@@ -337,7 +457,6 @@ fn narrow_bar<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, inset: f32)
         .key("settings-mobile-actions")
         .center_y()
         .gap(8.0)
-        .children(can_pop_out.then(|| pop_out_button::<H>(p)))
         .child(trigger);
     row()
         .key("settings-mobile-nav")

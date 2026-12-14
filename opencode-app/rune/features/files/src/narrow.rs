@@ -96,7 +96,6 @@ pub fn view<H: FilesHost + PopupHost + 'static>(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(p.bg_base)
         .child(header::<H>(p, sid, &opened, selected.as_deref().filter(|_| !browsing)))
         .child(col().key("narrow-files-body").w_full().grow(1.0).min_h(0.0).child(body))
 }
@@ -117,7 +116,7 @@ fn header<H: FilesHost + 'static>(p: &Pal, sid: &str, opened: &[String], selecte
             .radius(4.0)
             .hover(p.hover)
             .hover_motion(INSTANT, INSTANT)
-            .on_press_tx(move |s: &mut H, tx: &mut Tx| on_all_files_press(s, &sid, tx))
+            .on_press(move |s: &mut H, tx: &mut Tx| on_all_files_press(s, &sid, tx))
             .child(text(t!("plugin.file.tree.all")).font(BUTTON).color(p.text))
     };
     let tabs = opened.iter().fold(
@@ -141,7 +140,7 @@ fn header<H: FilesHost + 'static>(p: &Pal, sid: &str, opened: &[String], selecte
                     .center_y()
                     .hover_group()
                     .closable_tab(move |s: &mut H, tx: &mut Tx| on_tab_close(s, &sid3, &mid, tx))
-                    .on_press_tx(move |s: &mut H, tx: &mut Tx| on_tab_press(s, &sid, &pick, tx))
+                    .on_press(move |s: &mut H, tx: &mut Tx| on_tab_press(s, &sid, &pick, tx))
                     .child(
                         el().key("rule")
                             .pin(Some(0.0), None, Some(0.0), Some(0.0))
@@ -155,7 +154,7 @@ fn header<H: FilesHost + 'static>(p: &Pal, sid: &str, opened: &[String], selecte
                             .center_y()
                             .min_w(0.0)
                             .child(
-                                text(name)
+                                text(opencode_ui::one_line::one_line(&name).into_owned())
                                     .font(TAB)
                                     .color(if on { p.text } else { p.muted })
                                     .group_color(p.text)
@@ -171,7 +170,7 @@ fn header<H: FilesHost + 'static>(p: &Pal, sid: &str, opened: &[String], selecte
                             .ml(-5.0)
                             .center()
                             .hover_group()
-                            .on_press_tx(move |s: &mut H, tx: &mut Tx| on_tab_close(s, &sid2, &close, tx))
+                            .on_press(move |s: &mut H, tx: &mut Tx| on_tab_close(s, &sid2, &close, tx))
                             .child(icon(&ic::XMARK_SMALL, 14.0).color(p.faint)),
                     ),
             )

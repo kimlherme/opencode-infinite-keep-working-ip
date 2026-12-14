@@ -1,11 +1,128 @@
 //! What goes over the connection's channels: reads asked of the fetch thread (`Request`),
 //! writes for the write thread (`Write`), and what comes back to the app (`Incoming`).
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use super::Prompt;
-use crate::model::{self, Delivery, Message, ModelRef, Pending, SessionInfo};
+use crate::model::{self, Delivery, EnvSecretScope, Message, ModelRef, Pending, SessionInfo};
 use crate::wire_error::WireError;
+
+/// Wire `eventLocation` payload (`packages/schema/src/location.ts:9-12`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventLocation {
+    pub directory: String,
+    pub workspace_id: Option<String>,
+}
+
+impl EventLocation {
+    pub fn heap_bytes(&self) -> usize {
+        self.directory
+            .capacity()
+            .saturating_add(self.workspace_id.as_ref().map_or(0, String::capacity))
+    }
+
+    fn to_value(&self) -> Value {
+        let mut loc = serde_json::Map::with_capacity(1 + usize::from(self.workspace_id.is_some()));
+        loc.insert("directory".to_owned(), Value::String(self.directory.clone()));
+        if let Some(ws) = &self.workspace_id {
+            loc.insert("workspaceID".to_owned(), Value::String(ws.clone()));
+        }
+        Value::Object(loc)
+    }
+}
+
+/// Worker-prepared SSE `session.tool.called` / `session.tool.success` / `session.tool.failed`
+/// event carrying pre-scanned summaries, pre-compressed `ColdStr` fields, and parsed
+/// `Vec<Attachment>` so the UI thread installs `ToolPayload` in O(1) without `Value` DOMs or
+/// UI-thread compression.
+pub struct PreparedToolEvent {
+    pub session_id: String,
+    pub assistant_message_id: String,
+    pub id: String,
+    pub location: Option<EventLocation>,
+    /// Lossless original wire JSON `"data"` slice preserved for lazy materialization when a
+    /// running/dormant plugin or fixture recorder subscribes; dropped immediately when unused.
+    pub raw_data: Option<Arc<str>>,
+    pub payload: model::PreparedToolPayload,
+}
+
+impl PreparedToolEvent {
+    #[inline]
+    pub fn event_type(&self) -> &'static str {
+        self.payload.event_type()
+    }
+
+    /// Builds the minimal JSON `data` object needed by UI-thread event reactions (`agent_rows`,
+    /// `speech`, `files::watch`, `react_live`) without decompressing large `ColdStr` payloads.
+    pub fn lightweight_event_data(&self) -> Value {
+        let mut map = serde_json::Map::with_capacity(6);
+        map.insert("sessionID".to_owned(), Value::String(self.session_id.clone()));
+        map.insert(
+            "assistantMessageID".to_owned(),
+            Value::String(self.assistant_message_id.clone()),
+        );
+        map.insert("id".to_owned(), Value::String(self.id.clone()));
+        if let Some(name) = self.payload.wire_name() {
+            map.insert("name".to_owned(), Value::String(name.to_owned()));
+        }
+        if let Some(loc) = &self.location {
+            map.insert("eventLocation".to_owned(), loc.to_value());
+        }
+        match &self.payload {
+            model::PreparedToolPayload::Called(called) => {
+                let input = called.lightweight_input_value();
+                if !input.is_null() {
+                    map.insert("input".to_owned(), input);
+                }
+            }
+            model::PreparedToolPayload::Finished(finish) => {
+                if finish.ok && finish.mutates_files_meta {
+                    let mut meta = serde_json::Map::with_capacity(1);
+                    meta.insert("filediff".to_owned(), Value::Object(serde_json::Map::new()));
+                    map.insert("metadata".to_owned(), Value::Object(meta));
+                }
+            }
+        }
+        Value::Object(map)
+    }
+
+    /// Lazily materializes the exact lossless wire JSON `data` object (plus `eventLocation`)
+    /// from `raw_data` only when a subscribing plugin or fixture recorder listens.
+    pub fn materialize_full_data(&self) -> Option<Value> {
+        let raw = self.raw_data.as_deref()?;
+        let mut val = crate::json::from_str::<Value>(raw).ok()?;
+        if let Some(loc) = &self.location
+            && let Some(obj) = val.as_object_mut()
+        {
+            obj.insert("eventLocation".to_owned(), loc.to_value());
+        }
+        Some(val)
+    }
+
+    /// Deduplicated heap bytes owned by `arc` across queues and multi-window `Heard` buffers.
+    pub fn heap_bytes_dedup(arc: &Arc<Self>, seen: &mut HashSet<usize>) -> usize {
+        if !seen.insert(Arc::as_ptr(arc) as usize) {
+            return 0;
+        }
+        let raw_bytes = arc.raw_data.as_ref().map_or(0, |r| {
+            if seen.insert(Arc::as_ptr(r).cast::<()>() as usize) {
+                r.len()
+            } else {
+                0
+            }
+        });
+        std::mem::size_of::<Self>()
+            .saturating_add(arc.session_id.capacity())
+            .saturating_add(arc.assistant_message_id.capacity())
+            .saturating_add(arc.id.capacity())
+            .saturating_add(arc.location.as_ref().map_or(0, EventLocation::heap_bytes))
+            .saturating_add(raw_bytes)
+            .saturating_add(arc.payload.heap_bytes())
+    }
+}
 
 /// Outcome of `GET /api/experimental/flag` (`packages/client/src/solid/data.ts:244-252`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,11 +147,25 @@ pub enum Incoming {
     InterruptAcknowledged { session: String, interrupted: bool },
     WorktreeCreated { project: String },
     RequestReplied(String),
+    /// Outcome of saving an environment secret and replying to its `env-secret` form.
+    SecretFormSettled { form: String, name: String, error: Option<WireError> },
     PromptAccepted { session: String, id: String },
     /// Every direct subagent session of `parent` (the reply to `Request::Children`).
     Children { parent: String, sessions: Vec<SessionInfo> },
     Messages { session: String, messages: Vec<Message> },
     Event { ty: String, data: Value },
+    /// Zero-DOM `session.tool.progress` SSE fast path carrying raw JSON `metadata` in one
+    /// contiguous `Arc<str>` (`O(1)` coalesce and drop; no `serde_json::Value` DOM tree).
+    ToolProgress {
+        session_id: String,
+        assistant_message_id: String,
+        id: String,
+        location: Option<EventLocation>,
+        raw_metadata: Arc<str>,
+    },
+    /// Worker-prepared `session.tool.called` / `session.tool.success` / `session.tool.failed`
+    /// SSE fast path with pre-scanned summaries and pre-compressed `ColdStr` payloads.
+    ToolEvent(Arc<PreparedToolEvent>),
     /// A line for the debug bar or a toast that isn't a failure (`Saved session to …`).
     Status(String),
     /// The event stream dropped, or failed to open, with what it failed with. Its reader tries
@@ -81,9 +212,13 @@ pub enum Incoming {
     /// Resolved UI feature flags for `directory` (the reply to `Request::Flags`).
     /// `req` is the id the request carried.
     Flags { directory: Option<String>, req: u64, outcome: FlagsOutcome },
-    /// A folder resolved and registered as a project (`Write::OpenProject`), with the updated
-    /// project list and, when `start_session` was set, the new session opened in it.
-    ProjectOpened { location: model::LocationInfo, projects: Vec<model::Project>, session: Option<SessionInfo> },
+    /// A folder resolved and registered as a project (`Write::OpenProject`), carrying the
+    /// originally `requested` directory so symlink/subfolder replies still correlate cleanly, with
+    /// the updated project list and, when `start_session` was set, the new session opened in it.
+    ProjectOpened { requested: String, location: model::LocationInfo, projects: Vec<model::Project>, session: Option<SessionInfo> },
+    /// `Write::OpenProject` failed for `directory`, carrying the typed error for normal failure
+    /// reporting while letting Home settle the matching `Adding::Waiting` attempt cleanly.
+    ProjectOpenFailed { directory: String, error: WireError },
     /// A `Write::Tracked` write's outcome, under the ticket it was sent with: `Ok(Some(session))`
     /// for a fork (the session it made), `Ok(None)` for any other write, or the raw error.
     Settled { ticket: Ticket, result: Result<Option<SessionInfo>, WireError> },
@@ -92,6 +227,44 @@ pub enum Incoming {
     /// immediately wakes the worker (which also times out fail-open after `PROMPT_GATE_TIMEOUT_MS`).
     #[cfg(not(target_arch = "wasm32"))]
     PromptGate { session: String, directory: String, release: std::sync::mpsc::Sender<()> },
+}
+
+impl Incoming {
+    /// Approximate heap bytes owned by this queued stream message, deduplicating shared `Arc`
+    /// payloads against `seen` so multi-subscriber/multi-window queues never double-count.
+    pub fn heap_bytes_dedup(&self, seen: &mut HashSet<usize>) -> usize {
+        match self {
+            Self::ToolProgress { session_id, assistant_message_id, id, location, raw_metadata } => {
+                let meta = if seen.insert(Arc::as_ptr(raw_metadata).cast::<()>() as usize) {
+                    raw_metadata.len()
+                } else {
+                    0
+                };
+                session_id
+                    .capacity()
+                    .saturating_add(assistant_message_id.capacity())
+                    .saturating_add(id.capacity())
+                    .saturating_add(location.as_ref().map_or(0, EventLocation::heap_bytes))
+                    .saturating_add(meta)
+            }
+            Self::ToolEvent(ev) => PreparedToolEvent::heap_bytes_dedup(ev, seen),
+            Self::Event { ty, data } => {
+                ty.capacity().saturating_add(crate::json::value_heap_bytes_capped(data, 65_536))
+            }
+            Self::Status(s) | Self::LookupMissing(s) | Self::RequestReplied(s) | Self::DefaultDirectory(s) => {
+                s.capacity()
+            }
+            Self::SessionWrite { data, .. } => crate::json::value_heap_bytes_capped(data, 65_536),
+            Self::Inbox { session, items } => {
+                let items_bytes = items.capacity().saturating_mul(std::mem::size_of::<Value>());
+                let vals = items
+                    .iter()
+                    .fold(0usize, |a, v| a.saturating_add(crate::json::value_heap_bytes_capped(v, 4096)));
+                session.capacity().saturating_add(items_bytes).saturating_add(vals)
+            }
+            _ => 0,
+        }
+    }
 }
 
 /// Which machine asked for a tracked write, for which session, at which attempt: the write's
@@ -161,6 +334,18 @@ pub enum Write {
     Permission { session: String, request: String, decision: String },
     Form { session: String, form: String, answer: Value, directory: Option<String> },
     CancelForm { session: String, form: String, directory: Option<String> },
+    /// Stores a write-only environment secret via `PUT /api/experimental/secret` and replies
+    /// `{ status: "saved", scope }` to the waiting `env-secret` form without ever putting the
+    /// secret value in the form reply or any event.
+    SaveSecretForm {
+        name: String,
+        value: String,
+        scope: EnvSecretScope,
+        project_id: Option<String>,
+        session: String,
+        form: String,
+        directory: Option<String>,
+    },
     /// Stop: interrupts the session's run, which goes on with the steers waiting
     /// (`Server::stop`). `Incoming::InterruptAcknowledged` follows.
     Interrupt(String),
@@ -259,7 +444,8 @@ impl Write {
             | Self::Background { session, .. }
             | Self::Permission { session, .. }
             | Self::Form { session, .. }
-            | Self::CancelForm { session, .. } => WriteLane::Control(session.clone()),
+            | Self::CancelForm { session, .. }
+            | Self::SaveSecretForm { session, .. } => WriteLane::Control(session.clone()),
             Self::Tracked { write, .. } => write.lane(),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Gated { write, .. } => write.lane(),
@@ -271,6 +457,7 @@ impl Write {
         match self {
             Self::Prompt { session, .. } | Self::Permission { session, .. }
             | Self::Form { session, .. } | Self::CancelForm { session, .. }
+            | Self::SaveSecretForm { session, .. }
             | Self::Send { session, .. }
             | Self::StartAs { session, .. } | Self::Cancel { session, .. }
             | Self::Deliver { session, .. } | Self::Shell { session, .. }

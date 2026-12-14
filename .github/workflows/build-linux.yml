@@ -7,7 +7,7 @@ name: build-linux
 # cloud runners have 16 GB. Run it from the Actions tab (or `gh workflow run build-linux`).
 #
 # The artifact is the Linux x86_64 `opencode-desktop` binary from `release-quick`. Replace the one
-# in ~/.local/share/rune-opencode-portable/2.64.0/ with it (back up the original first).
+# in ~/.local/share/rune-opencode-portable/2.65.0/ with it (back up the original first).
 
 on:
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/oc-rs-t
           OPENCODE_RUNE_BUILD_CHANNEL: latest
-          OPENCODE_RUNE_VERSION: 2.64.0
+          OPENCODE_RUNE_VERSION: 2.65.0
         run: |
           set -o pipefail
           cargo build --profile release-quick -p opencode-desktop -j 4 2>&1 | tail -n 200
@@ -82,7 +82,7 @@ jobs:
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
-          name: opencode-desktop-linux-x64-2.64.0-keep-ip
+          name: opencode-desktop-linux-x64-2.65.0-keep-ip
           path: |
             ${{ runner.temp }}/oc-rs-t/release-quick/opencode-desktop
             ${{ runner.temp }}/SHA256SUMS.txt

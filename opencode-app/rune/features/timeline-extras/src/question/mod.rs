@@ -6,7 +6,6 @@ use rune::{KeyEvent, Transition, Tx};
 use rune_knobs::Knobs;
 use serde_json::{Value, json};
 
-pub use session_view::dock::knobs::QUESTION_DOCK;
 pub use session_view::dock::question::Dock;
 
 pub mod long;
@@ -88,11 +87,6 @@ pub fn key(host: &mut dyn QuestionHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// How the composer's face and the question's swap inside the one surface.
 pub fn face_transition(host: &dyn QuestionHost) -> Transition {
     session_view::dock::face_transition(host.knobs())
-}
-
-/// [`face_transition`] parameterized directly by `knobs`, usable without a full [`QuestionHost`].
-pub fn face_transition_with_knobs(knobs: &Knobs) -> Transition {
-    session_view::dock::face_transition(knobs)
 }
 
 /// Builds a `form.replied` playback event payload matching `question`'s `id` and `sessionID`.

@@ -65,6 +65,8 @@ pub fn preferred_targets() -> &'static [&'static str] {
     }
 }
 
+/// Only an explicit stable build uses the production feed and install identity.
+pub(crate) const STABLE: bool = false;
 /// The one channel this app ships on: `release/opencode/desktop-rune/latest.json` in the fork's
 /// repository (OpenCode Infinite publishes `latest`, not upstream's `dev`).
 pub const CHANNEL: &str = "latest";

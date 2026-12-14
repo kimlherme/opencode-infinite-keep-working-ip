@@ -4,9 +4,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashSet};
-#[cfg(unix)]
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::OnceLock;
 #[cfg(unix)]
@@ -23,6 +23,13 @@ static SHELL_ENV: OnceLock<Option<BTreeMap<String, String>>> = OnceLock::new();
 /// AppImage for their own (`packages/client/src/service-contender.ts:13-14`, `opencode#67594`).
 const APPIMAGE_ENV: &[&str] = &["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
 
+/// Collects inherited UTF-8 environment variables without panicking on non-UTF-8 OS bytes.
+fn utf8_env_vars() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
 fn strip_appimage_env(env: &mut BTreeMap<String, String>) {
     for key in APPIMAGE_ENV {
         env.remove(*key);
@@ -34,7 +41,7 @@ fn strip_appimage_env(env: &mut BTreeMap<String, String>) {
 /// (`packages/desktop/src/main/lifecycle/environment.ts:49-60,136-147`,
 /// `packages/client/src/service-contender.ts:13-25`, `opencode#67594`).
 pub(super) fn service_env(isolated: bool) -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    let mut env = utf8_env_vars();
     strip_appimage_env(&mut env);
     #[cfg(unix)]
     if let Some(shell_env) = SHELL_ENV.get_or_init(load_unix_shell_env) {
@@ -47,7 +54,7 @@ pub(super) fn service_env(isolated: bool) -> BTreeMap<String, String> {
 /// Same as [`service_env`], but on Unix only merges the login-shell environment if it has already
 /// been probed so quitting the app never blocks on a shell subprocess.
 pub(super) fn cached_service_env(isolated: bool) -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    let mut env = utf8_env_vars();
     strip_appimage_env(&mut env);
     #[cfg(unix)]
     if let Some(Some(shell_env)) = SHELL_ENV.get() {
@@ -99,13 +106,8 @@ fn apply_service_overrides(env: &mut BTreeMap<String, String>, isolated: bool) {
     apply_loopback_no_proxy(env);
 }
 
-/// Flags the bundled CLI turns on by default but a release must not ship. Releases bundle the `dev`
-/// npm CLI (`scripts/fetch-cli.mjs`), whose channel turns every flag on, including the local-only
-/// ones official keeps off in releases (`packages/schema/src/config/flag.ts` `localOnly`).
 const RELEASE_OFF_FLAGS: &[&str] = &["google_ai_plan"];
 
-/// Appends `-<flag>` for each [`RELEASE_OFF_FLAGS`] to `OPENCODE_FLAGS` in packaged builds. The last
-/// entry for a flag wins (`packages/core/src/flag/resolve.ts`), so this holds over the user's own.
 fn apply_release_flag_overrides(env: &mut BTreeMap<String, String>) {
     if cfg!(debug_assertions) {
         return;
@@ -125,7 +127,7 @@ pub(super) fn login_env() -> Option<BTreeMap<String, String>> {
     #[cfg(unix)]
     {
         let shell_env = SHELL_ENV.get_or_init(load_unix_shell_env).as_ref()?;
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env = utf8_env_vars();
         strip_appimage_env(&mut env);
         for (k, v) in shell_env {
             env.insert(k.clone(), v.clone());
@@ -141,22 +143,86 @@ pub(super) fn login_env() -> Option<BTreeMap<String, String>> {
 /// Merges `127.0.0.1,localhost,::1` into both `NO_PROXY` and `no_proxy`
 /// (`packages/desktop/src/main/lifecycle/environment.ts:136-147`).
 fn apply_loopback_no_proxy(env: &mut BTreeMap<String, String>) {
-    let mut seen = HashSet::new();
-    let mut merged = Vec::new();
-    for source in [
-        env.get("NO_PROXY").map(String::as_str).unwrap_or(""),
-        env.get("no_proxy").map(String::as_str).unwrap_or(""),
-        "127.0.0.1,localhost,::1",
-    ] {
-        for entry in source.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            if seen.insert(entry.to_owned()) {
-                merged.push(entry.to_owned());
+    // Entries borrow from `env` until the one joined `String` is built: no per-entry copies.
+    let joined = {
+        let mut seen: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+        let mut merged: Vec<&str> = Vec::new();
+        for source in [
+            env.get("NO_PROXY").map(String::as_str).unwrap_or(""),
+            env.get("no_proxy").map(String::as_str).unwrap_or(""),
+            "127.0.0.1,localhost,::1",
+        ] {
+            for entry in source.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                if seen.insert(entry) {
+                    merged.push(entry);
+                }
             }
         }
-    }
-    let joined = merged.join(",");
+        merged.join(",")
+    };
     env.insert("NO_PROXY".into(), joined.clone());
     env.insert("no_proxy".into(), joined);
+}
+
+/// Resolves the CLI's config directory (`packages/desktop/src/main/service/service-options.ts:50-52`,
+/// `opencode#70010`): `OPENCODE_CONFIG_DIR`, else `<XDG_CONFIG_HOME || <home>/.config>/opencode`.
+fn config_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if let Some(custom) = var("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(custom));
+    }
+    let base = var("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| rune::dirs::home_from(&var).map(|home| home.join(".config")))?;
+    Some(base.join("opencode"))
+}
+
+#[derive(serde::Deserialize)]
+struct SavedServiceConfig {
+    #[serde(default)]
+    env: Option<BTreeMap<String, String>>,
+}
+
+/// Reads the environment saved with `opencode service set env` from the CLI's config directory
+/// beside `registration`'s filename (`service.json` or `service-local.json`), dropping
+/// `XDG_STATE_HOME` so a saved state directory cannot move the registration away from Desktop
+/// (`packages/desktop/src/main/service/service-options.ts:36-48`, `opencode#70010`).
+pub(super) fn saved_service_env(
+    registration: &Path,
+    base_env: &BTreeMap<String, String>,
+) -> Option<BTreeMap<String, String>> {
+    let name = registration.file_name()?;
+    let config_dir = config_dir_with(|key| super::lookup_env(Some(base_env), key))?;
+    let text = std::fs::read_to_string(config_dir.join(name)).ok()?;
+    let mut saved = serde_json::from_str::<SavedServiceConfig>(&text).ok()?.env?;
+    // Like the CLI, keep the state directory Desktop looks in: a saved one would move the
+    // registration away from it.
+    saved.retain(|k, _| {
+        !k.is_empty()
+            && if cfg!(windows) {
+                !k.eq_ignore_ascii_case("XDG_STATE_HOME")
+            } else {
+                k != "XDG_STATE_HOME"
+            }
+    });
+    Some(saved)
+}
+
+/// Merges saved service environment variables into `env` for spawning `opencode serve --service`.
+/// Bun reads startup variables such as `NODE_EXTRA_CA_CERTS` only when the process starts, so
+/// they must be present in the spawn environment
+/// (`packages/desktop/src/main/service/service-options.ts:21-23`).
+pub(super) fn apply_saved_service_env(
+    env: &mut BTreeMap<String, String>,
+    saved: BTreeMap<String, String>,
+) {
+    for (k, v) in saved {
+        #[cfg(windows)]
+        env.retain(|existing, _| !existing.eq_ignore_ascii_case(&k));
+        env.insert(k, v);
+    }
+    // Keep loopback bypasses intact if the saved env also overrides NO_PROXY / no_proxy.
+    apply_loopback_no_proxy(env);
 }
 
 #[cfg(unix)]
@@ -217,19 +283,19 @@ fn probe_shell(shell: &str, mode: &str) -> Probe {
         Err(_) => return Probe::Unavailable,
     };
     let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().ok();
+        child.wait().ok();
         return Probe::Unavailable;
     };
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::Builder::new().name("opencode-shell-env".into()).spawn(move || {
         let mut buf = Vec::new();
-        let _ = stdout.take(1 << 20).read_to_end(&mut buf);
+        stdout.take(1 << 20).read_to_end(&mut buf).ok();
         tx.send(buf).ok();
     });
     if reader.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().ok();
+        child.wait().ok();
         return Probe::Unavailable;
     }
 
@@ -238,14 +304,14 @@ fn probe_shell(shell: &str, mode: &str) -> Probe {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if rune::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill().ok();
+                child.wait().ok();
                 return Probe::Timeout;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill().ok();
+                child.wait().ok();
                 return Probe::Unavailable;
             }
         }

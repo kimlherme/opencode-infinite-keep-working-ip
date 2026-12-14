@@ -10,7 +10,7 @@ use super::scheme::same_path;
 
 /// The receipt's file name in the install root.
 pub const RECEIPT: &str = "install.json";
-/// The release this install follows: `https://anoma.ly/release/opencode/desktop-rune/dev.json`
+/// The release this install follows: `https://anoma.ly/release/opencode/desktop-rune/<channel>.json`
 /// (`features/updater/src/protocol.rs` `APP_NAME`, `ARTIFACT_NAME`; `feed.rs` `CHANNEL`).
 const APP: &str = "opencode";
 const ARTIFACT: &str = "desktop-rune";

@@ -2,7 +2,7 @@
 
 The classic desktop is an Electron app: the OpenCode window is Chromium, wrapped by `packages/desktop`. It ships with its own installer and, on Windows and Linux, with the terminal launchers that do the same job in a console.
 
-- Current desktop: **2.64.0**, published in release **v2.64.0**.
+- Current desktop: **2.65.0**, published in release **v2.65.0**.
 - Windows: `OpenCode-Infinite-Desktop.exe` (293 MB), a one-click installer.
 - Linux: `opencode-desktop-linux-x86_64.AppImage`, one file that runs as it is.
 - macOS: the last build is 2.2.32 (release v2.60.31); a new one needs a Mac to compile.

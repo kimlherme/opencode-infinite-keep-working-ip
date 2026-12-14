@@ -1,8 +1,6 @@
 //! Frame-pacing, resize repaint recovery, trailing screen-info sync, and Linux dmabuf recovery
 //! helpers for `EngineManager`.
 
-#[cfg(target_os = "linux")]
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use cef::{ImplBrowserHost, PaintElementType};
@@ -11,6 +9,102 @@ use super::EngineManager;
 use crate::frame_crop::ScreenInfoEvent;
 
 impl EngineManager {
+    /// Builds the per-tab frame ring, CEF `shared_texture_enabled` flag, and CPU popup state for
+    /// a newly created browser tab.
+    pub(super) fn new_tab_frame_state(
+        &self,
+        tab_id: u64,
+    ) -> (
+        crate::handlers::FrameRing,
+        bool,
+        crate::popup_paint::CpuPopupState,
+        std::sync::Arc<std::sync::Mutex<crate::cpu_transport::TabCpuShm>>,
+    ) {
+        use std::sync::{Arc, Mutex};
+        #[cfg(windows)]
+        let frames: crate::handlers::FrameRing = self
+            .gpu
+            .clone()
+            .map(|gpu| Arc::new(Mutex::new(crate::d3d_frames::TabFrames::new(gpu, tab_id))));
+        #[cfg(target_os = "linux")]
+        let frames: crate::handlers::FrameRing = self.transport.frames().map(|f| Arc::new(Mutex::new(f)));
+        #[cfg(target_os = "macos")]
+        let frames: crate::handlers::FrameRing = Arc::new(Mutex::new(crate::frame_crop::RepaintNeed::Idle));
+        #[cfg(windows)]
+        let shared_texture = frames.is_some() && !self.software_mode.is_software();
+        #[cfg(target_os = "linux")]
+        let shared_texture = self.transport.uses_shared_texture() && !self.software_mode.is_software();
+        #[cfg(target_os = "macos")]
+        let shared_texture = !self.software_mode.is_software();
+        let cpu_shm = Arc::new(Mutex::new(crate::cpu_transport::TabCpuShm::new(
+            tab_id,
+            self.cpu_shm_enabled,
+        )));
+        #[cfg(target_os = "linux")]
+        let cpu_popup = if shared_texture {
+            crate::popup_paint::CpuPopupState::default().with_cpu_shm(cpu_shm.clone())
+        } else {
+            crate::popup_paint::CpuPopupState::with_dmabuf(&frames, self.events.clone())
+                .with_cpu_shm(cpu_shm.clone())
+        };
+        #[cfg(not(target_os = "linux"))]
+        let cpu_popup = crate::popup_paint::CpuPopupState::default().with_cpu_shm(cpu_shm.clone());
+        (frames, shared_texture, cpu_popup, cpu_shm)
+    }
+
+    pub fn handle_cpu_shm_grant(&mut self, mut grant: crate::cpu_transport::ShmGrantPayload) {
+        let tab_id = grant.tab_id;
+        let generation = grant.generation;
+        if let Some(t) = self.tabs.get(&tab_id) {
+            if t.cpu_shm.lock().unwrap().on_grant(grant, &self.out_tx) && t.render_mode.is_awake() {
+                t.host.invalidate(PaintElementType::VIEW);
+            }
+        } else {
+            if self.cpu_shm_enabled {
+                grant.close_validated_handles();
+            }
+            drop(grant);
+            if generation != 0 {
+                let _ = self.out_tx.send(crate::wire::EngineMsg::CpuShmRelease { tab_id, generation });
+            }
+        }
+    }
+
+    pub(super) fn handle_cpu_shm_deny(&mut self, tab_id: u64, request_id: u64) {
+        if let Some(t) = self.tabs.get(&tab_id)
+            && t.cpu_shm.lock().unwrap().on_deny(request_id)
+            && t.render_mode.is_awake()
+        {
+            t.host.invalidate(PaintElementType::VIEW);
+        }
+    }
+
+    pub(super) fn handle_cpu_shm_ack(
+        &mut self,
+        tab_id: u64,
+        generation: u64,
+        slot: u32,
+        seq: u64,
+        accepted: bool,
+        need_keyframe: bool,
+    ) {
+        if let Some(t) = self.tabs.get(&tab_id)
+            && t.cpu_shm.lock().unwrap().on_ack(generation, slot, seq, accepted, need_keyframe)
+            && t.render_mode.is_awake()
+        {
+            t.host.invalidate(PaintElementType::VIEW);
+        }
+    }
+
+    pub(super) fn handle_cpu_shm_reset(&mut self, tab_id: u64, generation: u64) {
+        if let Some(t) = self.tabs.get(&tab_id)
+            && t.cpu_shm.lock().unwrap().on_reset(generation)
+            && t.render_mode.is_awake()
+        {
+            t.host.invalidate(PaintElementType::VIEW);
+        }
+    }
+
     /// Applies a viewport resize to `tab_id`, avoiding duplicate `notify_screen_info_changed()`
     /// roundtrips on constant-DPI drags while scheduling a trailing screen-info sync once settled.
     pub(super) fn handle_resize_tab(&mut self, tab_id: u64, width_pt: f32, height_pt: f32, scale: f32) {
@@ -44,6 +138,7 @@ impl EngineManager {
         if !t.render_mode.is_awake() {
             super::lifecycle::note_hidden_resize(&mut t.render_mode, scale_changed);
         } else {
+            #[cfg(not(target_os = "macos"))]
             t.host.notify_move_or_resize_started();
             if scale_changed {
                 t.screen_info_sync.step(ScreenInfoEvent::Cleared);
@@ -56,12 +151,26 @@ impl EngineManager {
         self.on_tab_resize_extensions(tab_id, width_pt, height_pt);
     }
 
-    /// Updates the display-matched off-screen frame rate on all live non-boosted tabs.
-    pub(super) fn set_frame_rate(&self, fps: u32) {
-        let Some(clamped) = crate::input_fps::set_pane_fps(fps) else { return };
-        for (&tab_id, t) in &self.tabs {
-            if t.render_mode.is_awake() && !crate::input_fps::is_boosted(tab_id) {
+    /// Updates the display-matched off-screen frame rate for one pane (`tab_id`), or for legacy
+    /// hosts omitting `tab_id`, every awake non-boosted tab without an explicit per-pane rate.
+    pub(super) fn set_frame_rate(&self, tab_id: Option<u64>, fps: u32) {
+        if let Some(tab_id) = tab_id {
+            let Some(clamped) = crate::input_fps::set_pane_fps(tab_id, fps) else { return };
+            if let Some(t) = self.tabs.get(&tab_id)
+                && t.render_mode.is_awake()
+                && !crate::input_fps::is_boosted(tab_id)
+            {
                 t.host.set_windowless_frame_rate(clamped);
+            }
+        } else {
+            let Some(clamped) = crate::input_fps::set_default_fps(fps) else { return };
+            for (&tab_id, t) in &self.tabs {
+                if !crate::input_fps::has_pane_fps(tab_id)
+                    && t.render_mode.is_awake()
+                    && !crate::input_fps::is_boosted(tab_id)
+                {
+                    t.host.set_windowless_frame_rate(clamped);
+                }
             }
         }
     }
@@ -69,6 +178,7 @@ impl EngineManager {
     /// Earliest instant at which the main loop must wake to service a slot-free retry, a
     /// skipped-frame fallback repaint, or a trailing `notify_screen_info_changed()` settle tick.
     pub fn next_frame_wake(&self, now: Instant, slot_retry: Duration) -> Option<Instant> {
+        let software = self.software_mode.is_software();
         self.tabs
             .values()
             .filter_map(|t| {
@@ -77,10 +187,9 @@ impl EngineManager {
                 #[cfg(target_os = "macos")]
                 let frame_wake = t.frames.lock().unwrap().wake_at(now, slot_retry);
                 let screen_wake = t.screen_info_sync.wake_at();
-                match (frame_wake, screen_wake) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                }
+                let watchdog_wake = (!software).then(|| t.accel_watchdog.wake_at()).flatten();
+                let shm_wake = t.cpu_shm.lock().unwrap().wake_at();
+                [frame_wake, screen_wake, watchdog_wake, shm_wake].into_iter().flatten().min()
             })
             .min()
     }
@@ -93,6 +202,9 @@ impl EngineManager {
         for t in self.tabs.values_mut() {
             if t.screen_info_sync.step(ScreenInfoEvent::Poll { now }) {
                 t.host.notify_screen_info_changed();
+            }
+            if t.cpu_shm.lock().unwrap().poll_timeout(now) && t.render_mode.is_awake() {
+                t.host.invalidate(PaintElementType::VIEW);
             }
             #[cfg(any(windows, target_os = "linux"))]
             if let Some(ring) = &t.frames
@@ -109,6 +221,7 @@ impl EngineManager {
                 t.host.invalidate(PaintElementType::default());
             }
         }
+        self.poll_software_watchdog(now);
     }
 
     /// Linux: runs tab `tab_id`'s frame effects.
@@ -127,63 +240,28 @@ impl EngineManager {
         use crate::dmabuf_frames::{Event, TransportEffect};
         match self.transport.step(failure) {
             Some(TransportEffect::ReadBackTabs) => {
+                if matches!(self.transport, crate::dmabuf_frames::Transport::Bgra)
+                    && self.software_mode.mark_software()
+                {
+                    self.clamp_awake_tabs_fps();
+                } else if matches!(self.transport, crate::dmabuf_frames::Transport::Readback(_)) {
+                    for t in self.tabs.values_mut() {
+                        t.accel_watchdog = crate::dmabuf_frames::AccelWatchdog::Idle;
+                    }
+                }
                 for (&tab_id, t) in &self.tabs {
                     let Some(ring) = &t.frames else { continue };
-                    self.run_frames(tab_id, ring.lock().unwrap().step(Event::ReadBack));
+                    let effects = ring.lock().unwrap().step(Event::ReadBack);
+                    self.run_frames(tab_id, effects);
                 }
             }
             Some(TransportEffect::ReopenTabs) => {
-                let ids: Vec<u64> = self.tabs.keys().copied().collect();
-                for tab_id in ids {
-                    let Some(tab) = self.tabs.remove(&tab_id) else { continue };
-                    // Gate the closing render handler before reopening the same `tab_id` so a late
-                    // accelerated paint cannot race against the new BGRA browser.
-                    tab.awake.store(false, Ordering::Release);
-                    self.release_preview(tab_id, tab.preview.as_ref());
-                    let was_agent = tab.prompts.agent_driven.load(Ordering::Acquire);
-                    self.permissions.on_tab_closed(tab_id);
-                    tab.menu.cancel_all();
-                    tab.prompts.dismiss_all();
-                    tab.download_alive.store(false, Ordering::Release);
-                    tab.host.close_browser(1);
-                    self.downloads.close_tab(tab_id, tab.download_gen);
-                    for old_gen in tab.prior_download_gens {
-                        self.downloads.close_tab(tab_id, old_gen);
-                    }
-                    if !tab.isolated && !tab.is_popup
-                        && let Some(ext) = &mut self.extensions
-                    {
-                        ext.on_tab_closed(tab_id);
-                    }
-                    self.release_tab_context(tab_id);
-                    let url = tab.snap.lock().unwrap().url.clone();
-                    let v = tab.view_state.lock().unwrap().clone();
-                    let roots = tab.file_roots.lock().unwrap().clone();
-                    let allow_ext = tab.allow_extension_pages && !was_agent;
-                    let ctx = tab.context.clone();
-                    let focused = match self.lifecycle_mode {
-                        super::lifecycle::LifecycleMode::Explicit => self.focused_tab == Some(tab_id),
-                        super::lifecycle::LifecycleMode::Legacy => tab.shown,
-                    };
-                    self.open_tab(
-                        tab_id,
-                        &url,
-                        v.width_pt,
-                        v.height_pt,
-                        v.scale,
-                        focused,
-                        roots,
-                        ctx,
-                        tab.preview_spec,
-                        was_agent,
-                        tab.isolated,
-                        allow_ext,
-                        tab.is_popup,
-                        None,
-                    );
-                    if !self.tabs.contains_key(&tab_id) {
-                        self.release_tab_context(tab_id);
-                    }
+                if matches!(self.transport, crate::dmabuf_frames::Transport::Bgra) {
+                    let _ = self.software_mode.mark_software();
+                }
+                self.reopen_tabs_for_transport_change();
+                if self.software_mode.is_software() {
+                    self.clamp_awake_tabs_fps();
                 }
             }
             None => {}

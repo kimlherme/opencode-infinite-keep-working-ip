@@ -13,21 +13,10 @@ Source: https://github.com/anomalyco/opencode-rune, branch `dev`.
 | | |
 | --- | --- |
 | First vendored | commit `2397e16c` / `ebdec531` (2026-11-16 / 2026-11-30), base never recorded |
-| Last synced from | `06cf1569` (2026-12-03); three-way merge to `d17a7119` (2026-12-07) |
-| Synced up to upstream | `d17a7119` (2026-12-07) |
+| Last synced from | `d17a7119` (2026-12-07); three-way merge to `101f32c85` (2026-12-12) |
+| Synced up to upstream | `101f32c85` (2026-12-12) |
 
-Known gaps after the 2026-12-02 sync (present upstream, not carried over — re-check next sync):
-
-- `Cargo.toml` / `Cargo.lock`: upstream added the `rune-drive` workspace member.
-- `apps/desktop/pgo/{aarch64-apple-darwin,x86_64-pc-windows-msvc}.{profdata,txt}` (PGO profile binaries).
-- `apps/desktop/src/session/events/mod.rs`, `apps/desktop/src/session/inbox/model.rs`,
-  `apps/desktop/src/shell/view/composer.rs`, `apps/desktop/src/stories/timeline/tool_group.rs`.
-- `crates/opencode-ui/src/popup/rows.rs`.
-- `crates/session-view/src/{activity/event_row.rs, activity/label.rs, run_state.rs, timeline/mod.rs,
-  tools/{error.rs,execute.rs,files.rs,mod.rs}, turns/{mod.rs,view.rs}}`.
-- `docs/upstream-sync/{ledger.json,ledger.md}` (upstream's own bookkeeping, not this fork's).
-- `scripts/cursor-allow.txt`.
-- `ARCHITECTURE.md`.
+All upstream files through `101f32c85` were carried over in the 2026-12-12 three-way merge (including `rune-drive`, PGO profiles, `session/events/mod.rs`, `shell/view/composer.rs`, `opencode-ui/src/popup/rows.rs`, `session-view`, and `docs/upstream-sync`).
 
 ## `opencode-app/` (everything except `rune/`)
 
@@ -36,8 +25,8 @@ Source: https://github.com/anomalyco/opencode, branch `dev`.
 | | |
 | --- | --- |
 | First vendored | commit `2397e16c` (2026-11-16), upstream base `caf8d6a554` (2026-11-08, found by file hashes) |
-| Last synced from | `upstream-sync-dec3` branch (three-way merge: base `a09228373`, fork, upstream `dev`) |
-| Synced up to upstream | `ec988f5bc` (2026-12-03) |
+| Last synced from | `ec988f5bc` (2026-12-03); three-way merge to `ea5c2690` (2026-12-12) |
+| Synced up to upstream | `ea5c2690` (2026-12-12) |
 
 ## Finding a base commit by hand
 

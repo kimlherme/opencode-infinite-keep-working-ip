@@ -92,6 +92,25 @@ pub fn faded_pal_static(p: &'static Pal, pct: u8, accent: Option<Color>) -> &'st
     })
 }
 
+/// [`faded_pal`] returning a cached `Arc<Pal>` for shell callers using `Arc<Pal>`.
+pub fn faded_pal_arc(p: std::sync::Arc<Pal>, pct: u8, accent: Option<Color>) -> std::sync::Arc<Pal> {
+    use std::{collections::HashMap, sync::Arc};
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<(usize, u64, u8, String), Arc<Pal>>> = Default::default();
+    }
+    if pct >= 100 && accent.is_none() {
+        return p;
+    }
+    CACHE.with(|cache| {
+        Arc::clone(
+            cache
+                .borrow_mut()
+                .entry((Arc::as_ptr(&p) as usize, p.generation, pct, format!("{accent:?}")))
+                .or_insert_with(|| Arc::new(faded_pal(&p, pct, accent))),
+        )
+    })
+}
+
 /// A bar for a percentage: press or drag anywhere on the track to set it.
 fn percent_slider<H: InfiniteHost + 'static>(
     p: &Pal,
@@ -310,7 +329,7 @@ pub fn bottom_bar<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         let locked = busy && *id != "NONE";
         let mut c = chip::<H>(p, &format!("inf-mode-{id}"), label, active, locked, help);
         if !locked {
-            c = c.on_press_tx(move |s: &mut H, tx: &mut Tx| {
+            c = c.on_press(move |s: &mut H, tx: &mut Tx| {
                 tx.instant();
                 crate::select_mode(s, choice.clone());
             });
@@ -329,14 +348,14 @@ pub fn bottom_bar<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     } else {
         "Show every connection mode here, not only in Status".to_string()
     })
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::toggle_show_all_modes(s);
     });
 
     let status_btn = bar_btn(p, "inf-status-btn", "Status", false)
         .help("What works on this computer, and the fix if something does not.".to_string())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::open_dialog(s, DialogKind::Status);
         });
@@ -348,7 +367,7 @@ pub fn bottom_bar<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
             .to_string(),
     );
     if !busy {
-        new_ip_btn = new_ip_btn.on_press_tx(|s: &mut H, tx: &mut Tx| {
+        new_ip_btn = new_ip_btn.on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::new_ip_now(s);
         });
@@ -369,7 +388,7 @@ pub fn bottom_bar<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         .fill(p.layer2)
         .hover(p.hover)
         .press(p.pressed)
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::toggle_auto_rotate(s);
         })
@@ -383,14 +402,14 @@ pub fn bottom_bar<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
 
     let agents_md_btn = bar_btn(p, "inf-agents-md-btn", "Auto JB", false)
         .help("Auto JB: a custom project instruction set every request carries, with bundled and saved presets.".to_string())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::open_dialog(s, DialogKind::AgentsMd);
     });
 
     let settings_btn = bar_btn(p, "inf-settings-btn", "Settings", false)
         .help("Connection options, appearance and window size.".to_string())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::open_dialog(s, DialogKind::SettingsBasic);
     });
@@ -570,7 +589,7 @@ pub fn dialog_layer<H: InfiniteHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Ve
                 .center()
                 .hover(p.hover)
                 .press(p.pressed)
-                .on_press_tx(|s: &mut H, tx: &mut Tx| crate::close_dialog(s, tx))
+                .on_press(|s: &mut H, tx: &mut Tx| crate::close_dialog(s, tx))
                 .child(icon(&DIALOG_CLOSE, 16.0).color(p.icon_muted)),
         );
 
@@ -585,7 +604,7 @@ pub fn dialog_layer<H: InfiniteHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Ve
             .center_y()
             .fill(if active { p.bg_accent } else { Color::TRANSPARENT })
             .hover(if active { p.bg_accent } else { p.hover })
-            .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+            .on_press(move |s: &mut H, tx: &mut Tx| {
                 tx.instant();
                 crate::open_dialog(s, id);
             })
@@ -690,7 +709,7 @@ fn toggle_row<H: InfiniteHost + 'static>(
         .label(title.to_owned())
         .hide_label()
         .on_toggle_tx(on_toggle)
-        .build(kit(p));
+        .build(&kit(p));
     row()
         .key(key.to_owned())
         .w_full()
@@ -742,7 +761,7 @@ fn checkbox_row<H: InfiniteHost + 'static>(
         .px(6.0)
         .py(4.0)
         .radius(6.0)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .child(checkbox_box)
         .child(text(label.to_owned()).font(BODY).color(p.text))
 }
@@ -764,7 +783,7 @@ fn status_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     let busy = st.busy;
 
     let fix_btn = chip::<H>(p, "inf-conn-fix", "Fix connection", true, busy, "")
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::fix_connection(s);
         });
@@ -776,7 +795,7 @@ fn status_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         false,
         "Stops the running connection change so another WARP, Tor or proxy can be chosen without waiting for the four-minute lock.",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::stop_connection_lock(s);
     });
@@ -788,7 +807,7 @@ fn status_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         false,
         "Copies the mode, the options and this route list as text, ready to paste in a report.",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         let text = crate::diagnostics_text(s.infinite());
         tx.copy_rich(rune::ClipboardContent::new(text));
@@ -835,22 +854,22 @@ fn status_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         } else if r.ready {
             button("Use", ButtonVariant::Ghost)
                 .disabled(busy)
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::select_mode(s, id.clone());
                 })
-                .build(kit(p))
+                .build(&kit(p))
         } else if matches!(r.id.as_str(), "MULLVAD" | "WINDSCRIBE" | "PSIPHON" | "LANTERN") {
             // A missing program is not fixed in Settings: the row says why instead.
             text("Not installed").font(SMALL).color(p.faint)
         } else {
             // The route settings (SOCKS5 list, WARP engine) live on the Advanced tab.
             button("Settings", ButtonVariant::Ghost)
-                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                .on_press(|s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::open_dialog(s, DialogKind::SettingsAdvanced);
                 })
-                .build(kit(p))
+                .build(&kit(p))
         };
         routes_col = routes_col.child(
             row()
@@ -925,16 +944,16 @@ fn basic_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 .width(Some(96.0))
                 .height(34.0)
                 .on_edit(|s: &mut H| &mut s.infinite_mut().country_input)
-                .build(kit(p)),
+                .build(&kit(p)),
         )
         .child(
             button("Save", ButtonVariant::Ghost)
                 .disabled(busy)
-                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                .on_press(|s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::save_country(s);
                 })
-                .build(kit(p)),
+                .build(&kit(p)),
         );
     if let Some(note) = &st.country_note {
         country_row = country_row.child(text(note.clone()).font(SMALL).color(p.muted));
@@ -953,17 +972,17 @@ fn basic_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 .height(34.0)
                 .disabled(st.rotate_forever)
                 .on_edit(|s: &mut H| &mut s.infinite_mut().attempts_input)
-                .build(kit(p)),
+                .build(&kit(p)),
         )
         .child(text("IPs to try per rotation").font(SMALL).color(p.muted))
         .child(
             button("Save", ButtonVariant::Ghost)
                 .disabled(busy || st.rotate_forever)
-                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                .on_press(|s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::save_text_options(s);
                 })
-                .build(kit(p)),
+                .build(&kit(p)),
         );
 
     let rotate_forever_btn = checkbox_row::<H>(
@@ -978,11 +997,11 @@ fn basic_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     );
 
     let stop_forever_btn = button("Stop", ButtonVariant::Ghost)
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::stop_rotate_forever_now(s);
         })
-        .build(kit(p));
+        .build(&kit(p));
 
     let mut rotate_forever_row = row()
         .key("inf-rotate-forever-row")
@@ -1025,11 +1044,11 @@ fn basic_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     let mut reset_row = row().w_full().gap(12.0).wrap().center_y().child(
         button("Restore defaults", ButtonVariant::Ghost)
             .disabled(busy)
-            .on_press_tx(|s: &mut H, tx: &mut Tx| {
+            .on_press(|s: &mut H, tx: &mut Tx| {
                 tx.instant();
                 crate::restore_defaults_now(s);
             })
-            .build(kit(p)),
+            .build(&kit(p)),
     );
     if let Some((ok, msg)) = &st.reset_note {
         reset_row = reset_row.child(status_dot_note(p, *ok, msg));
@@ -1168,7 +1187,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 .fill(p.layer2)
                 .hover(p.hover)
                 .press(p.pressed)
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::set_warp_engine(s, engine);
                 })
@@ -1206,7 +1225,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
 
     let proxy_file_btn = button("Choose file…", ButtonVariant::Ghost)
         .disabled(busy)
-        .on_press_tx(|_s: &mut H, tx: &mut Tx| {
+        .on_press(|_s: &mut H, tx: &mut Tx| {
             let options = FileDialogOptions {
                 title: "Select proxy list (.txt, .csv, .list)".into(),
                 ..Default::default()
@@ -1218,27 +1237,27 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 }
             });
         })
-        .build(kit(p));
+        .build(&kit(p));
 
     let fetch_url_btn = button("Add", ButtonVariant::Ghost)
         .disabled(busy || st.proxy_url_input.text.trim().is_empty())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::fetch_proxy_url(s);
         })
-        .build(kit(p));
+        .build(&kit(p));
 
-    let proxy_save_btn = chip::<H>(p, "inf-proxy-save", "Save", true, busy, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+    let proxy_save_btn = chip::<H>(p, "inf-proxy-save", "Save", true, busy, "").on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::save_proxies_section(s);
     });
     let free_list_btn = button("Use free list", ButtonVariant::Ghost)
         .disabled(busy)
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::use_free_proxy_list(s);
         })
-        .build(kit(p));
+        .build(&kit(p));
 
     let mut proxy_actions = row().w_full().gap(10.0).wrap().center_y().child(proxy_save_btn).child(free_list_btn);
     if let Some((ok, msg)) = &st.proxy_note {
@@ -1246,7 +1265,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     }
 
     let mut rotate_actions = row().w_full().gap(10.0).wrap().center_y().child(
-        chip::<H>(p, "inf-rot-save", "Save", true, busy, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+        chip::<H>(p, "inf-rot-save", "Save", true, busy, "").on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::save_rotate_url_section(s);
         }),
@@ -1256,7 +1275,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     }
 
     let mut socks_actions = row().w_full().gap(10.0).wrap().center_y().child(
-        chip::<H>(p, "inf-socks-save", "Save", true, busy, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+        chip::<H>(p, "inf-socks-save", "Save", true, busy, "").on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::save_socks_section(s);
         }),
@@ -1280,15 +1299,15 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 ButtonVariant::Ghost,
             )
             .disabled(busy || st.burned_count == 0)
-            .on_press_tx(|s: &mut H, tx: &mut Tx| {
+            .on_press(|s: &mut H, tx: &mut Tx| {
                 tx.instant();
                 crate::clear_burned_now(s);
             })
-            .build(kit(p)),
+            .build(&kit(p)),
         );
 
     let mut vpn_actions = row().w_full().gap(10.0).wrap().center_y().child(
-        chip::<H>(p, "inf-vpn-save", "Save", true, busy, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+        chip::<H>(p, "inf-vpn-save", "Save", true, busy, "").on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::save_vpn_section(s);
         }),
@@ -1332,7 +1351,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                                     .width(None)
                                     .height(34.0)
                                     .on_edit(|s: &mut H| &mut s.infinite_mut().proxy_url_input)
-                                    .build(kit(p)),
+                                    .build(&kit(p)),
                             ),
                         )
                         .child(fetch_url_btn),
@@ -1345,7 +1364,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(92.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().proxy_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(proxy_actions)
                 .child(text("With a list, Auto-rotate moves to another proxy of it. A single proxy cannot change the IP unless the provider rotates it.").font(SMALL).color(p.faint).w_full().wrap())
@@ -1359,7 +1378,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().rotate_url_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(rotate_actions),
         ))
@@ -1378,7 +1397,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(78.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().socks_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(socks_actions),
         ))
@@ -1408,7 +1427,7 @@ fn advanced_settings_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().vpn_locations_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(vpn_actions),
         ))
@@ -1452,7 +1471,7 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         busy,
         "",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::providers_login_deepai(s);
     });
@@ -1462,11 +1481,11 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         ButtonVariant::Ghost,
     )
     .disabled(busy)
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         s.infinite_mut().deepai_manual_key = !s.infinite().deepai_manual_key;
     })
-    .build(kit(p));
+    .build(&kit(p));
 
     let save_btn = chip::<H>(
         p,
@@ -1476,7 +1495,7 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         busy,
         "",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         crate::providers_save_now(s);
     });
@@ -1494,7 +1513,7 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 .width(None)
                 .height(34.0)
                 .on_edit(|s: &mut H| &mut s.infinite_mut().deepai_key_input)
-                .build(kit(p)),
+                .build(&kit(p)),
         );
     }
 
@@ -1534,7 +1553,7 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().omniroute_url_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(
                     TextInput::new(&st.omniroute_key_input)
@@ -1544,7 +1563,7 @@ fn providers_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().omniroute_key_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 ),
         ))
         .child(bottom_row)
@@ -1586,7 +1605,7 @@ fn color_row<H: InfiniteHost + 'static>(
                 .radius(6.0)
                 .fill(fill_c)
                 .border(if active { 2.0 } else { 0.5 }, if active { p.accent } else { p.border_muted })
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     on_swatch(s, hex);
                 }),
@@ -1614,25 +1633,25 @@ fn color_row<H: InfiniteHost + 'static>(
                             .width(None)
                             .height(34.0)
                             .on_edit(on_edit)
-                            .build(kit(p)),
+                            .build(&kit(p)),
                     ),
                 )
                 .child(
                     button("Apply", ButtonVariant::Ghost)
-                        .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                        .on_press(move |s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             on_apply(s);
                         })
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(
                     button("Use the theme's", ButtonVariant::Ghost)
                         .disabled(saved.is_empty())
-                        .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                        .on_press(move |s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             on_reset(s);
                         })
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 ),
         )
         .child(row().w_full().gap(10.0).wrap().center_y().child(swatches).child(text(desc).font(SMALL).color(p.faint)))
@@ -1654,7 +1673,7 @@ fn sound_row<H: InfiniteHost + 'static>(s: &H, p: &Pal, id: &'static str, title:
             tx.instant();
             s.toggle_appearance_sound_none(id);
         })
-        .build(kit(p));
+        .build(&kit(p));
 
     col()
         .key(format!("inf-snd-{id}"))
@@ -1687,7 +1706,7 @@ fn sound_row<H: InfiniteHost + 'static>(s: &H, p: &Pal, id: &'static str, title:
                 .center_y()
                 .child(
                     chip::<H>(p, &format!("inf-snd-pick-{id}"), &format!("Sound: {label}"), false, false, "")
-                        .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                        .on_press(move |s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             s.cycle_appearance_sound(id);
                         }),
@@ -1695,11 +1714,11 @@ fn sound_row<H: InfiniteHost + 'static>(s: &H, p: &Pal, id: &'static str, title:
                 .child(
                     button("Test", ButtonVariant::Ghost)
                         .disabled(!enabled)
-                        .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                        .on_press(move |s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             s.test_appearance_sound(id);
                         })
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 ),
         )
 }
@@ -1716,7 +1735,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     for (id, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
         scheme_row = scheme_row.child(
             chip::<H>(p, &format!("inf-sch-{id}"), label, cur_scheme == id, false, "")
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     s.set_appearance_scheme(id, tx);
                 }),
@@ -1744,7 +1763,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                     .fill(if active { p.bg_accent } else { p.layer2 })
                     .hover(if active { p.bg_accent } else { p.hover })
                     .press(p.pressed)
-                    .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                    .on_press(move |s: &mut H, tx: &mut Tx| {
                         tx.instant();
                         s.set_appearance_theme(&tid, tx);
                     })
@@ -1760,14 +1779,14 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         .wrap()
         .child(
             chip::<H>(p, "inf-rb-text", "Text", look.rainbow_target == "text", false, "")
-                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                .on_press(|s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::set_rainbow_target(s, "text");
                 }),
         )
         .child(
             chip::<H>(p, "inf-rb-bg", "Background", look.rainbow_target == "background", false, "")
-                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                .on_press(|s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     crate::set_rainbow_target(s, "background");
                 }),
@@ -1778,7 +1797,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         let active = (cur_zoom - pct).abs() <= 2;
         zoom_row = zoom_row.child(
             chip::<H>(p, &format!("inf-zoom-{pct}"), &format!("{pct}%"), active, false, "")
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     s.set_appearance_zoom(pct as f32 / 100.0, tx);
                 }),
@@ -1789,7 +1808,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     for (id, label) in [("system", "System"), ("on", "Reduced"), ("off", "Full")] {
         motion_row = motion_row.child(
             chip::<H>(p, &format!("inf-mot-{id}"), label, cur_motion == id, false, "")
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+                .on_press(move |s: &mut H, tx: &mut Tx| {
                     tx.instant();
                     s.set_appearance_motion(id);
                 }),
@@ -1797,7 +1816,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
     }
 
     let bg_pick_btn = button("Choose image or video…", ButtonVariant::Ghost)
-        .on_press_tx(|_s: &mut H, tx: &mut Tx| {
+        .on_press(|_s: &mut H, tx: &mut Tx| {
             let options = FileDialogOptions {
                 title: "Choose background image or video".into(),
                 ..Default::default()
@@ -1809,14 +1828,14 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 }
             });
         })
-        .build(kit(p));
+        .build(&kit(p));
     let bg_rm_btn = button("Remove", ButtonVariant::Ghost)
         .disabled(look.bg_path.is_empty())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             crate::clear_background(s);
         })
-        .build(kit(p));
+        .build(&kit(p));
 
     let bg_file_label = if look.bg_path.is_empty() {
         "PNG, JPG, GIF, WebP or an MP4/MOV video; GIFs and videos loop, videos play muted".to_string()
@@ -1872,7 +1891,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().ui_font_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(text("Code font").font(BODY_MED).color(p.text))
                 .child(
@@ -1882,7 +1901,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().code_font_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(text("Terminal font").font(BODY_MED).color(p.text))
                 .child(
@@ -1892,16 +1911,16 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .width(None)
                         .height(34.0)
                         .on_edit(|s: &mut H| &mut s.infinite_mut().terminal_font_input)
-                        .build(kit(p)),
+                        .build(&kit(p)),
                 )
                 .child(
                     row().gap(8.0).child(
                         button("Apply fonts", ButtonVariant::Ghost)
-                            .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                            .on_press(|s: &mut H, tx: &mut Tx| {
                                 tx.instant();
                                 crate::apply_fonts(s, tx);
                             })
-                            .build(kit(p)),
+                            .build(&kit(p)),
                     ),
                 ),
         ))
@@ -1977,7 +1996,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                                 .width(Some(96.0))
                                 .height(34.0)
                                 .on_edit(|s: &mut H| &mut s.infinite_mut().modal_w_input)
-                                .build(kit(p)),
+                                .build(&kit(p)),
                         )
                         .child(
                             TextInput::new(&st.modal_h_input)
@@ -1986,10 +2005,10 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                                 .width(Some(96.0))
                                 .height(34.0)
                                 .on_edit(|s: &mut H| &mut s.infinite_mut().modal_h_input)
-                                .build(kit(p)),
+                                .build(&kit(p)),
                         )
-                        .child(button("Apply", ButtonVariant::Ghost).on_press_tx(|s: &mut H, tx: &mut Tx| { tx.instant(); crate::apply_modal_size(s); }).build(kit(p)))
-                        .child(button("Reset size", ButtonVariant::Ghost).on_press_tx(|s: &mut H, tx: &mut Tx| { tx.instant(); crate::reset_modal_size(s); }).build(kit(p))),
+                        .child(button("Apply", ButtonVariant::Ghost).on_press(|s: &mut H, tx: &mut Tx| { tx.instant(); crate::apply_modal_size(s); }).build(&kit(p)))
+                        .child(button("Reset size", ButtonVariant::Ghost).on_press(|s: &mut H, tx: &mut Tx| { tx.instant(); crate::reset_modal_size(s); }).build(&kit(p))),
                 )
                 .child(text("Minimum 420 × 320. Dragging the window's edges works too.").font(SMALL).color(p.faint)),
         ))
@@ -2012,17 +2031,17 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .wrap()
                         .center_y()
                         .child(text("Fit").font(SMALL).color(p.muted).w(140.0))
-                        .child(chip::<H>(p, "inf-fit-fill", "Fill the window", look.bg_fit != "fit", false, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+                        .child(chip::<H>(p, "inf-fit-fill", "Fill the window", look.bg_fit != "fit", false, "").on_press(|s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             crate::set_bg_fit(s, "fill");
                         }))
-                        .child(chip::<H>(p, "inf-fit-fit", "Show all of it", look.bg_fit == "fit", false, "").on_press_tx(|s: &mut H, tx: &mut Tx| {
+                        .child(chip::<H>(p, "inf-fit-fit", "Show all of it", look.bg_fit == "fit", false, "").on_press(|s: &mut H, tx: &mut Tx| {
                             tx.instant();
                             crate::set_bg_fit(s, "fit");
                         }))
                         .child(if crate::is_video_path(&look.bg_path) {
                             chip::<H>(p, "inf-bg-pause", if look.bg_paused { "Play video" } else { "Pause video" }, false, false, "")
-                                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                                .on_press(|s: &mut H, tx: &mut Tx| {
                                     tx.instant();
                                     crate::toggle_bg_paused(s);
                                 })
@@ -2068,7 +2087,7 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                         .center_y()
                         .child(
                             button("Export…", ButtonVariant::Ghost)
-                                .on_press_tx(|_s: &mut H, tx: &mut Tx| {
+                                .on_press(|_s: &mut H, tx: &mut Tx| {
                                     let options = FileDialogOptions {
                                         title: "Save look".into(),
                                         file_name: Some("opencode-look.json".into()),
@@ -2081,11 +2100,11 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                                         }
                                     });
                                 })
-                                .build(kit(p)),
+                                .build(&kit(p)),
                         )
                         .child(
                             button("Import…", ButtonVariant::Ghost)
-                                .on_press_tx(|_s: &mut H, tx: &mut Tx| {
+                                .on_press(|_s: &mut H, tx: &mut Tx| {
                                     let options = FileDialogOptions { title: "Load look".into(), ..Default::default() }.filter("Look", &["json"]);
                                     tx.open_file(options, |s: &mut H, result, _| {
                                         if let Ok(Some(path)) = result {
@@ -2093,15 +2112,15 @@ fn personalization_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                                         }
                                     });
                                 })
-                                .build(kit(p)),
+                                .build(&kit(p)),
                         )
                         .child(
                             button("Reset look", ButtonVariant::Ghost)
-                                .on_press_tx(|s: &mut H, tx: &mut Tx| {
+                                .on_press(|s: &mut H, tx: &mut Tx| {
                                     tx.instant();
                                     crate::reset_look(s);
                                 })
-                                .build(kit(p)),
+                                .build(&kit(p)),
                         ),
                 )
                 .child(match &st.look_note {
@@ -2276,7 +2295,7 @@ pub fn dictate_button<H: InfiniteHost + 'static>(
             .focus_inset(p)
             .hover(p.hover)
             .press(p.pressed)
-            .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+            .on_press(move |s: &mut H, tx: &mut Tx| {
                 on_before_dictate(s, tx);
                 crate::dictate_now(s);
             })
@@ -2316,7 +2335,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
             false,
             "The instruction set that ships with OpenCode Infinite.",
         )
-        .on_press_tx(|s: &mut H, tx: &mut Tx| {
+        .on_press(|s: &mut H, tx: &mut Tx| {
             tx.instant();
             match infinite_core::agents_md::reset_content() {
                 Ok(()) => {
@@ -2346,7 +2365,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         let help = format!("From {source}. {} characters.", preset.length);
         preset_row = preset_row.child(
             chip::<H>(p, &format!("inf-agents-md-bundled-{id}"), &preset.name, on, false, &help)
-                .on_press_tx(pick_preset(id)),
+                .on_press(pick_preset(id)),
         );
     }
     for preset in &presets {
@@ -2355,7 +2374,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         let help = format!("{} characters.", preset.length);
         preset_row = preset_row.child(
             chip::<H>(p, &format!("inf-agents-md-preset-{id}"), &preset.name, on, false, &help)
-                .on_press_tx(pick_preset(id)),
+                .on_press(pick_preset(id)),
         );
     }
 
@@ -2365,7 +2384,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         .scroll_bar(true)
         .placeholder("The instructions sent with every request while AGENTS.md is on.")
         .on_edit(|s: &mut H| &mut s.infinite_mut().agents_md_content)
-        .build(kit(p));
+        .build(&kit(p));
 
     let save_btn = chip::<H>(
         p,
@@ -2375,7 +2394,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         false,
         "Keeps what you typed as the instruction set every request carries.",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         let content = s.infinite().agents_md_content.text.clone();
         match infinite_core::agents_md::set_content(&content) {
@@ -2395,7 +2414,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         false,
         "Loads the default instruction set back into the editor.",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         match infinite_core::agents_md::reset_content() {
             Ok(()) => {
@@ -2419,7 +2438,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
                 false,
                 "Removes this preset from the list. The instructions in the editor stay.",
             )
-            .on_press_tx(move |s: &mut H, tx: &mut Tx| {
+            .on_press(move |s: &mut H, tx: &mut Tx| {
                 tx.instant();
                 match infinite_core::agents_md::delete_preset(&id) {
                     Ok(_) => {
@@ -2438,7 +2457,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         .width(Some(220.0))
         .height(34.0)
         .on_edit(|s: &mut H| &mut s.infinite_mut().agents_md_name)
-        .build(kit(p));
+        .build(&kit(p));
 
     let save_preset_btn = chip::<H>(
         p,
@@ -2448,7 +2467,7 @@ fn agents_md_body<H: InfiniteHost + 'static>(s: &H, p: &Pal) -> El {
         false,
         "Adds the instructions in the editor to the list under this name.",
     )
-    .on_press_tx(|s: &mut H, tx: &mut Tx| {
+    .on_press(|s: &mut H, tx: &mut Tx| {
         tx.instant();
         let name = s.infinite().agents_md_name.text.clone();
         let content = s.infinite().agents_md_content.text.clone();

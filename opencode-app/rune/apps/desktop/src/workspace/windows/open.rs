@@ -1,20 +1,33 @@
 //! Opening windows: every window saved at the last quit at launch (Desktop's `restore`), and a
 //! new one in the running app (`window.new`, a torn-out tab).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use session_view::composer::mode::Mode;
 
-use rune::{AppSpec, Display, WindowHandle, WindowSpec};
+use rune::WindowHandle;
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{AppSpec, Display, WindowSpec};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::Window;
+#[cfg(not(target_arch = "wasm32"))]
 use super::peer;
+#[cfg(not(target_arch = "wasm32"))]
+use super::register;
+#[cfg(not(target_arch = "wasm32"))]
 use super::store::{self, Frame};
-use super::{Window, register};
+use crate::App;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Route;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::tabs::Tab;
-use crate::{App, Route};
 
 /// What a window opened from another starts with: the tabs it moves, each with its server, and
 /// their drafts. It shows them at once from their servers' shared copies (`servers::runtime`).
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Seed {
     pub tabs: Vec<Tab>,
     pub route: Route,
@@ -26,6 +39,7 @@ pub struct Seed {
     default_dir: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Seed {
     /// `tabs` (with their drafts) moving out of `s` into the new window, `route` showing, in
     /// `s`'s session data.
@@ -43,6 +57,7 @@ impl Seed {
 
 impl App {
     /// The window's first state: its saved tabs and page, then what its opener gave it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new_in(mut w: Window) -> App {
         let seed = w.seed.take();
         let settings_target = w.settings_target.take();
@@ -56,11 +71,14 @@ impl App {
         app
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn plant(&mut self, seed: Seed) {
         *self.default_dir = seed.default_dir;
         *self.tabs = seed.tabs;
         let r = self.kernel.slots.get_mut(&crate::restore::RESTORE);
-        r.drafts.extend(seed.drafts);
+        for (id, text) in seed.drafts {
+            r.set_draft_text(id, text);
+        }
         r.parked.extend(seed.parked);
         for id in seed.shell {
             self.kernel.slots.get_mut(&crate::add_menu::ADD_MENU).park(id, Mode::Shell);
@@ -75,6 +93,7 @@ impl App {
     }
 
     /// Draft `id`'s mode, the open one's from the composer (or its stashed queue-edit mode).
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn draft_mode(&self, id: &str) -> Mode {
         if let Some((_, _, mode)) = self.active_queue_edit_stash(id) {
             return mode;
@@ -91,7 +110,7 @@ impl App {
             return Some(stash.entry.text).filter(|t| !t.trim().is_empty());
         }
         let r = self.kernel.slots.get(&crate::restore::RESTORE);
-        let text = if r.shown.as_deref() == Some(id) { Some(self.composer.text.clone()) } else { r.drafts.get(id).cloned() };
+        let text = if r.shown.as_deref() == Some(id) { Some(self.composer.text.clone()) } else { r.draft_text_owned(id) };
         text.filter(|t| !t.trim().is_empty())
     }
 }
@@ -107,10 +126,12 @@ pub fn opened() -> usize {
 
 /// The displays the launch found, which a window reopened later fits its frame to (Rune tells
 /// the displays only to the launch).
+#[cfg(not(target_arch = "wasm32"))]
 static DISPLAYS: std::sync::Mutex<Vec<Display>> = std::sync::Mutex::new(Vec::new());
 
 /// Where a window saved at `f` opens now: [`super::placement::fit`] on the launch's displays,
 /// or `f` as it is without them.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn refit(f: Frame) -> Option<Frame> {
     let displays = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
     if displays.is_empty() {
@@ -121,6 +142,7 @@ pub(super) fn refit(f: Frame) -> Option<Frame> {
 
 /// Scale of the display `frame` opens on, else the primary display's, before the OS window exists
 /// (or on Wayland, where `WindowHandle::placement` hides positions).
+#[cfg(not(target_arch = "wasm32"))]
 fn display_scale(frame: Option<&Frame>) -> Option<f32> {
     let displays = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
     let bounds = |d: &Display| [d.position.0, d.position.1, d.size.0 as i32, d.size.1 as i32];
@@ -173,21 +195,36 @@ pub fn open_rest(_s: &App) -> Option<std::time::Duration> {
 /// it ends at once (`rune::fast_exit`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn launch() {
-    rune::run_windows(move |displays: &[Display]| {
-        *DISPLAYS.lock().unwrap_or_else(|e| e.into_inner()) = displays.to_vec();
-        let (ids, fresh) = store::launch_ids();
-        OPENED.store(ids.len(), std::sync::atomic::Ordering::Relaxed);
-        // Nothing saved (a new profile): where Desktop's first window opens.
-        let frame = |id: &str| store::load_frame(id).and_then(|f| super::placement::fit(f, displays)).or_else(|| super::placement::first(displays));
-        *REST.lock().unwrap_or_else(|e| e.into_inner()) = ids.iter().skip(1).map(|id| (id.clone(), frame(id))).collect();
-        vec![window(Window::new(ids[0].clone(), fresh), frame(&ids[0])).boxed()]
-    });
+    // Pass the launch `CpuFirst` mode up front so Rune skips its internal macOS Metal prewarm
+    // when saved `Renderer::Cpu` (`CpuFirst::Only`) is active; each window also configures
+    // `.cpu_first(launch_cpu_first())` through `crate::rune_app`.
+    rune::run_windows_with_cpu_first(
+        rune::RunOptions::default(),
+        crate::appearance::launch_cpu_first(),
+        move |displays: &[Display]| {
+            *DISPLAYS.lock().unwrap_or_else(|e| e.into_inner()) = displays.to_vec();
+            let (ids, fresh) = store::launch_ids();
+            OPENED.store(ids.len(), std::sync::atomic::Ordering::Relaxed);
+            // Nothing saved (a new profile): where Desktop's first window opens.
+            let frame = |id: &str| store::load_frame(id).and_then(|f| super::placement::fit(f, displays)).or_else(|| super::placement::first(displays));
+            *REST.lock().unwrap_or_else(|e| e.into_inner()) = ids.iter().skip(1).map(|id| (id.clone(), frame(id))).collect();
+            vec![window(Window::new(ids[0].clone(), fresh), frame(&ids[0])).boxed()]
+        },
+    );
 }
 
 /// New Window: another window of this app, on the same server, showing Home (Desktop's
-/// `window.new`, a fresh window id with nothing saved).
+/// `window.new`, a fresh window id with nothing saved). Browsers run single-window.
 pub fn new_window(s: &App) -> Option<WindowHandle> {
-    open(s, Window::new(store::new_id(), false), None, false)
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = s;
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        open(s, Window::new(store::new_id(), false), None, false)
+    }
 }
 
 /// Opens (or focuses and navigates) the singleton popped-out Settings window
@@ -228,6 +265,7 @@ pub fn open_settings_window(s: &App, page: crate::settings::pages::Page, server:
 
 /// Opens `w` beside the open ones: at `frame` (else where the system puts a new window), and
 /// `inactive`, without taking focus from the window the user works in.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn open(s: &App, w: Window, frame: Option<Frame>, inactive: bool) -> Option<WindowHandle> {
     if !s.persists() || s.window.id.is_empty() {
         return None;
@@ -243,8 +281,9 @@ pub(super) fn open(s: &App, w: Window, frame: Option<Frame>, inactive: bool) -> 
 }
 
 /// Window `w`'s spec: the app, at `frame` when it has one.
+#[cfg(not(target_arch = "wasm32"))]
 fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
-    w.placement = super::placement::Placement::opening(frame.as_ref());
+    w.placement.set(super::placement::Placement::opening(frame.as_ref()));
     w.scale = display_scale(frame.as_ref()).unwrap_or(0.0);
     let (id, life, is_settings) = (w.id.clone(), w.life, w.is_settings());
     // What this window's view read from layout when it last rested or closed: its first view
@@ -253,6 +292,10 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     let perf_handle = crate::shell::perf::WindowHandle::new();
     let perf_init = perf_handle.clone();
     let perf_obs = perf_handle.clone();
+    let preview_popup = crate::view::tab_preview::PopupBridge::new();
+    let preview_init = preview_popup.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (preview_win, preview_rel) = (preview_popup.clone(), preview_popup);
     let mut app_spec = AppSpec { families: crate::appearance::launch_families(), ..crate::spec(App::new) };
     if is_settings {
         app_spec.size = (980.0, 720.0);
@@ -260,8 +303,13 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     let app = crate::rune_app(app_spec).init(move || {
         let mut app = App::new_in(w);
         crate::shell::perf::install(&mut app, perf_init);
+        crate::view::tab_preview::install(&mut app, preview_init);
         app
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app
+        .on_window(move |win| preview_win.on_window(win))
+        .on_window_released(move |_| preview_rel.on_window_released());
     // The saved layout's titlebar before the window exists: the first frame is drawn once.
     #[cfg(target_os = "macos")]
     let app = app.titlebar(if is_settings { crate::view::settings_mac_titlebar() } else { crate::view::saved_mac_titlebar() });
@@ -303,6 +351,7 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             crate::files::trace::frame(f);
         })
         .on_frame_drawn(move |rt| {
+            crate::appearance::confirm_renderer_frame(rt.state.active_renderer(), rt.render_tier());
             if let Some(hz) = display_hz.get() {
                 rt.state.set_display_hz(hz);
                 rt.state.workspace_panes.browser.host.set_display_hz(hz);
@@ -310,7 +359,7 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             if let Some((sid, msgs)) = rt.state.painted_session()
                 && msgs > 0
                 && !crate::launch::waiting(&rt.state)
-                && rt.state.launch.cold_transcript.is_none()
+                && !rt.state.launch.cold_transcripts.contains_key(sid)
                 && rt.state.pages.first_read_done(sid)
             {
                 crate::launch::last_exit::mark_restore_settled(sid);
@@ -321,9 +370,16 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             }
             crate::launch::trace::drawn(rt);
             motion_log.frame(rt);
+            crate::shell::perf::on_frame_drawn(rt);
+            crate::diag_capture::on_frame_drawn(rt);
+            crate::view::tab_preview::on_frame_drawn(&rt.state);
         })
         // Back on screen (the Dock icon, the Window menu): no longer the hidden last window.
-        .on_focus(|s, focused, _| {
+        .on_focus(|s, focused, tx| {
+            if !focused {
+                crate::popup::dismiss_rune_fallback(s, tx);
+            }
+            crate::view::tab_preview::on_window_focus(s, focused, tx);
             let was_hidden = s.window.hidden;
             s.window.hidden &= !focused;
             s.window.focused = focused;
@@ -339,6 +395,7 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
                     crate::plugin_host::aux_windows::show_all(s);
                 }
                 s.taskbar_focused();
+                crate::notifications::seen_routed(s);
             }
         })
         // On non-macOS, closing the last window quits the app: hold the first quit once to tell
@@ -356,9 +413,17 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             if !s.window.is_settings() {
                 crate::plugin_host::on_app_before_quit(Some(s));
                 crate::background_notice::on_quit(s);
-                // Before the state is saved: the engine's download has that long to leave its write.
+                // Before the state is saved: stop any in-flight engine download and shut down any
+                // live browser sidecar (bounded flush) so CEF exits immediately instead of lingering
+                // for `RECONNECT_GRACE`.
                 #[cfg(not(target_arch = "wasm32"))]
-                browser_pane::installer::quit();
+                {
+                    browser_pane::installer::quit();
+                    s.workspace_panes.browser.host.shutdown_sidecar();
+                    if let Ok(mut h) = s.workspace_panes.browser.history.try_borrow_mut() {
+                        *h = None;
+                    }
+                }
             }
             crate::plugin_host::dispose_window(s, opencode_plugin_spec::DisposeReason::Quit);
             crate::plugin_host::aux_windows::close_all(s);
@@ -372,6 +437,13 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             let is_quit = !s.window.is_settings() && (rune::quitting() || (!cfg!(target_os = "macos") && !s.other_windows()));
             if is_quit {
                 crate::plugin_host::on_app_before_quit(Some(s));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if !s.window.is_settings() && (is_quit || !s.other_windows()) {
+                s.workspace_panes.browser.host.shutdown_sidecar();
+                if let Ok(mut h) = s.workspace_panes.browser.history.try_borrow_mut() {
+                    *h = None;
+                }
             }
             crate::plugin_host::dispose_window(
                 s,
@@ -389,7 +461,9 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             s.save_on_close();
         })
         .on_rest(crate::App::rest);
-    let mut spec = WindowSpec::from_app(format!("window-{id}"), app);
+    let mut spec = WindowSpec::from_app(format!("window-{id}"), app)
+        .ambient_fps(crate::AMBIENT_FPS)
+        .unfocused_fps(if is_settings { crate::SETTINGS_UNFOCUSED_FPS } else { crate::UNFOCUSED_FPS });
     // A harness's launch on the visible desktop: a process the user didn't start can't come to
     // the front, so its window would open behind theirs, covered, and stop drawing. Above every
     // window instead, without taking the focus.

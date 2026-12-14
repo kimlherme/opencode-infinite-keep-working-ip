@@ -4,14 +4,15 @@
 //! `pty.*` events.
 
 use opencode_kit::persistent_pty::parse_persistent_pty_info;
-use opencode_ui::keymap::Bind;
-use rune::{Drag, El, Ime, KeyEvent, PointerPress, Tx, icon, row, text};
+use opencode_ui::keymap::{Bind, logo_held, sequence};
+use rune::{Drag, El, Ime, Key, KeyEvent, PointerPress, Tx, icon, row, text};
 use serde_json::Value;
 use opencode_ui::palette::Pal;
+use terminal::ScrollOp;
 
 use crate::{
-    PaneTarget, TAB_UI, TerminalSurfaceHost, calls, find, grid, input, ops, panel_key, persist, poll,
-    rename,
+    PaneTarget, TAB_UI, TerminalKeyIntercept, TerminalSurfaceHost, calls, find, grid, input, ops,
+    panel_key, persist, poll, rename, touch_keys,
 };
 
 /// Every terminal tab's key starts so: `terminal:{pty id}`.
@@ -50,7 +51,7 @@ pub fn tab_label<H: TerminalSurfaceHost + 'static>(
                 .max_w(160.0)
                 .shrink()
                 .opacity(if field.is_some() { 0.0 } else { 1.0 })
-                .on_double_press_tx(move |s: &mut H, tx: &mut Tx| rename::start(s, &rename_id, rename::Source::Pointer, tx))
+                .on_double_press(move |s: &mut H, tx: &mut Tx| rename::start(s, &rename_id, rename::Source::Pointer, tx))
                 // The title takes the press for its double-click, so it carries the tab's drag too:
                 // the whole tab drags, as Desktop's does.
                 .on_drag(move |s: &mut H, d: &mut Drag, tx: &mut Tx| s.side_tab_gesture(&drag_key, &drag_title, true, shown, d, tx)),
@@ -87,6 +88,7 @@ pub fn on_focus(host: &mut dyn TerminalSurfaceHost, session_id: &str, tab_id: &s
         changed = true;
     }
     if changed {
+        let _ = touch_keys::reset_ctrl_latch(host);
         persist::queue_terminal_save(host);
     }
     if !restored {
@@ -98,34 +100,118 @@ pub fn poll_panel(host: &mut dyn TerminalSurfaceHost, tx: &mut Tx) -> bool {
     poll_asked(host, tx) | rename::poll(host, tx) | poll::poll_terminal(host, tx) | crate::grid::poll_edge_scroll(host, tx)
 }
 
+fn close_focused_terminal_tab(host: &mut dyn TerminalSurfaceHost, id: &str, tx: &mut Tx) {
+    host.close_side_tab(&panel_key(id), tx);
+    // The keyboard stays somewhere: on the terminal the pane shows next, else back in the
+    // prompt, as Desktop's composer takes focus when its terminal closes.
+    let h: &dyn TerminalSurfaceHost = &*host;
+    match terminal_focus(h).filter(|(_, next)| h.side_tab_visible(&panel_key(next))) {
+        Some(_) => tx.focus(grid::SCREEN_KEY, tx.focus_visible()),
+        None => tx.focus("prompt", tx.focus_visible()),
+    }
+}
+
+/// Dispatches terminal-chrome shortcuts invoked via the terminal leader key (`TabClose`,
+/// Terminal Find, and OSC 133 prompt jumps).
+pub fn dispatch_terminal_leader_chrome(
+    host: &mut dyn TerminalSurfaceHost,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    let Some((wk, id)) = terminal_focus(host) else { return false };
+    if Bind::TabClose.matches_tx(ev, tx) {
+        close_focused_terminal_tab(host, &id, tx);
+        return true;
+    }
+    let m = ev.mods;
+    let primary = if cfg!(target_os = "macos") { m.cmd } else { m.ctrl };
+    if primary && !m.alt && ev.is_command('f') {
+        tx.instant();
+        find::open(host, &wk, &id);
+        return true;
+    }
+    if primary
+        && !m.alt
+        && !m.shift
+        && matches!(ev.key, Key::Up | Key::Down)
+        && let Some(ws) = host.terminal().workspaces.get(&wk)
+        && let Some(tab) = ws.tabs.iter().find(|t| t.id == id)
+    {
+        tab.session.scroll(ScrollOp::Prompt(if ev.key == Key::Up { -1 } else { 1 }));
+        return true;
+    }
+    false
+}
+
 pub fn key_terminal(host: &mut dyn TerminalSurfaceHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    key_terminal_in(host, None, ev, tx)
+}
+
+pub(crate) fn key_terminal_in(
+    host: &mut dyn TerminalSurfaceHost,
+    target: Option<(&str, &str)>,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
     // The terminal has the keys only while keyboard focus is on its viewport (which a click, a
     // toggle or Tab puts there): anywhere else, Tab, F6 and typing are that control's, so the
     // keyboard is never trapped in the shell.
     if tx.focused() != Some(grid::SCREEN_KEY) {
         return false;
     }
-    let Some((wk, id)) = terminal_focus(host) else { return false };
+    let _ = host.terminal_untracked().sync_screen_focus(true);
+    let force_send = match host.intercept_terminal_key(ev, tx) {
+        TerminalKeyIntercept::Pass => false,
+        TerminalKeyIntercept::Consumed => return true,
+        TerminalKeyIntercept::SendToTerminal => true,
+        TerminalKeyIntercept::SkipTerminal => return false,
+    };
+    let Some((wk, id)) = target
+        .map(|(w, i)| (w.to_owned(), i.to_owned()))
+        .or_else(|| terminal_focus(host))
+    else {
+        return false;
+    };
     host.speech_terminal_key(&wk, &id);
 
+    let leader_active = host.terminal_leader_key().is_some();
+    let mode = if force_send {
+        input::DispatchMode::ForceTerminal
+    } else if leader_active {
+        input::DispatchMode::LeaderActive
+    } else {
+        input::DispatchMode::Standard
+    };
+    let is_fired_chord = sequence::fired_is("").is_some();
+    let mac_legacy_logo = cfg!(target_os = "macos")
+        && logo_held(ev.mods)
+        && host
+            .terminal()
+            .workspaces
+            .get(&wk)
+            .and_then(|ws| ws.tabs.iter().find(|t| t.id == id))
+            .is_some_and(|tab| tab.session.snapshot().kitty_keyboard_flags == 0);
+
     // ⌘W closes the terminal (Desktop's scoped `terminal.close`); the strip's tab keys stay the strip's.
-    if Bind::TabClose.matches_tx(ev, tx) {
-        host.close_side_tab(&panel_key(&id), tx);
-        // The keyboard stays somewhere: on the terminal the pane shows next, else back in the
-        // prompt, as Desktop's composer takes focus when its terminal closes.
-        let h: &dyn TerminalSurfaceHost = &*host;
-        match terminal_focus(h).filter(|(_, next)| h.side_tab_visible(&panel_key(next))) {
-            Some(_) => tx.focus(grid::SCREEN_KEY, tx.focus_visible()),
-            None => tx.focus("prompt", tx.focus_visible()),
+    // With a terminal leader key active, let Ctrl+W (and Kitty ⌘W) pass straight to the PTY.
+    if mode != input::DispatchMode::ForceTerminal && (!leader_active || mac_legacy_logo || is_fired_chord) {
+        if Bind::TabClose.matches_tx(ev, tx) {
+            close_focused_terminal_tab(host, &id, tx);
+            return true;
         }
-        return true;
-    }
-    if [Bind::PaneTabPrev, Bind::PaneTabNext].iter().any(|b| b.matches_tx(ev, tx)) {
-        return false;
+        if [Bind::PaneTabPrev, Bind::PaneTabNext].iter().any(|b| b.matches_tx(ev, tx)) {
+            return false;
+        }
     }
 
     let option_meta = host.terminal_option_meta();
     let plugin_takes_chord = host.plugin_takes_chord(ev, tx);
+    let ctrl_latched = if touch_keys::is_bar_active(host) {
+        host.terminal().ctrl_latch.is_active()
+    } else {
+        let _ = touch_keys::reset_ctrl_latch(host);
+        false
+    };
     let blink = {
         let Some(ws) = host.terminal().workspaces.get(&wk) else { return false };
         let Some(tab) = ws.tabs.iter().find(|t| t.id == id) else { return false };
@@ -134,9 +220,13 @@ pub fn key_terminal(host: &mut dyn TerminalSurfaceHost, ev: &KeyEvent, tx: &mut 
             &tab.session,
             tab.backend.fixture_stream().map(|st| (st, ws.directory.as_str())),
             ev,
-            rows,
-            option_meta,
-            plugin_takes_chord,
+            input::DispatchCtx {
+                viewport_rows: rows,
+                option_meta,
+                plugin_takes_chord,
+                mode,
+                ctrl_latched,
+            },
             tx,
         )
     };
@@ -156,31 +246,79 @@ pub fn key_terminal(host: &mut dyn TerminalSurfaceHost, ev: &KeyEvent, tx: &mut 
             host.terminal_mut().reset_blink(now);
             true
         }
+        input::KeyOutcome::ConsumedCtrlLatch => {
+            let now = host.clock();
+            let pane = host.terminal_mut();
+            drop(pane.ctrl_latch.step(touch_keys::CtrlEvent::Consume));
+            pane.reset_blink(now);
+            true
+        }
     }
 }
 
 pub fn ime_terminal(host: &mut dyn TerminalSurfaceHost, ime: &Ime) -> bool {
+    if !host.terminal_untracked().is_screen_focused() {
+        return false;
+    }
     let Some((wk, id)) = terminal_focus(host) else { return false };
+    let has_preedit = host
+        .terminal()
+        .workspaces
+        .get(&wk)
+        .and_then(|ws| ws.tabs.iter().find(|t| t.id == id))
+        .is_some_and(|t| t.preedit.is_some());
+    let needs_dispatch = match ime {
+        Ime::Preedit(text, ..) => !text.is_empty() || has_preedit,
+        Ime::Commit(text) => !text.is_empty(),
+        Ime::Disabled => has_preedit,
+        _ => false,
+    };
+    if !needs_dispatch {
+        return false;
+    }
     host.speech_terminal_key(&wk, &id);
+    let ctrl_latched = if touch_keys::is_bar_active(host) {
+        host.terminal().ctrl_latch.is_active()
+    } else {
+        let _ = touch_keys::reset_ctrl_latch(host);
+        false
+    };
     let now = host.clock();
     let Some(tab) = ops::terminal_tab_mut(host, &wk, &id) else { return false };
-    let consumed = input::dispatch_ime(tab, ime);
-    if consumed {
-        host.terminal_mut().reset_blink(now);
+    match input::dispatch_ime(tab, ime, ctrl_latched) {
+        input::ImeOutcome::Ignored => false,
+        input::ImeOutcome::Consumed => {
+            host.terminal_mut().reset_blink(now);
+            true
+        }
+        input::ImeOutcome::ConsumedCtrlLatch => {
+            let pane = host.terminal_mut();
+            drop(pane.ctrl_latch.step(touch_keys::CtrlEvent::Consume));
+            pane.reset_blink(now);
+            true
+        }
     }
-    consumed
 }
 
-/// The terminal that has the keyboard: the one the focused pane shows, while that pane is on
-/// screen and the composer isn't focused.
+/// The terminal that has the keyboard: the one the focused pane shows (or the active narrow
+/// mobile terminal while the narrow Terminal view is live), while on screen and the composer
+/// isn't focused.
 pub fn terminal_focus(host: &dyn TerminalSurfaceHost) -> Option<(String, String)> {
     if !host.is_side_focused() || host.is_composer_focused() {
         return None;
     }
     let sid = host.active_session_id()?;
-    let key = host.focused_pane_shown_tab()?;
-    let id = key.strip_prefix(PLUGIN)?.strip_prefix(':')?;
-    Some((ops::terminal_workspace_key_for_session(host, sid), id.to_owned()))
+    let wk = ops::terminal_workspace_key_for_session(host, sid);
+    if let Some(key) = host.focused_pane_shown_tab() {
+        let id = key.strip_prefix(PLUGIN)?.strip_prefix(':')?;
+        return Some((wk, id.to_owned()));
+    }
+    if !host.narrow_terminal_active() {
+        return None;
+    }
+    let ws = host.terminal_untracked().workspaces.get(&wk)?;
+    let id = ws.active.as_deref().or_else(|| ws.tabs.first().map(|t| t.id.as_str()))?;
+    Some((wk, id.to_owned()))
 }
 
 /// A terminal asked for (a toggle, a new tab, a plugin's open) before the server listed its
@@ -349,7 +487,7 @@ pub fn apply_pty_event(host: &mut dyn TerminalSurfaceHost, ty: &str, data: &Valu
             for ws in host.terminal_mut().workspaces.values_mut() {
                 for tab in &mut ws.tabs {
                     if tab.id == pty_id && tab.title != new_title {
-                        tab.title = new_title.to_owned();
+                        new_title.clone_into(&mut tab.title);
                         changed = true;
                     }
                 }
@@ -393,6 +531,8 @@ pub(crate) fn remove_exited_pty(host: &mut dyn TerminalSurfaceHost, pty_id: &str
 
     // An exited terminal's tab leaves the strip with the panel's listing (it's transient).
     if removed {
+        let _ = touch_keys::reset_ctrl_latch(host);
+        crate::grid::evict_tab_rows(pty_id);
         persist::queue_terminal_save(host);
     }
     removed

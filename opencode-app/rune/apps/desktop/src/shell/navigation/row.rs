@@ -3,41 +3,38 @@
 
 use opencode_feature_settings::new_navigation::RowAction;
 use opencode_feature_settings::row_layout::{FormItem, ItemForm, RowItem, RowLayout};
-use opencode_i18n::{plural, t};
+use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
-use opencode_ui::popup::{self, Item, Menu};
-use rune::{Color, El, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
-use super::groups::{self, nav_key};
-use super::view_model::{DraftRow, NavServer, Row, Section, SectionHeading, SessionRow, Status};
+use super::row_actions::{ArchiveAction, ROW_END_PAD, actions_clear, inline_actions, open_session_menu, visible_action_count};
+use super::view_model::{DraftRow, NavServer, Row, Section, SectionHeading, SessionRow, Status, SubagentMore};
 use crate::App;
 use crate::session_menu::{Spot, Target};
-use crate::tabs::pins::{self, PinRef};
-use crate::view::UI_MED;
+use crate::view::{INSTANT, UI, UI_MED};
 
-const SUB_META: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+mod items;
+mod nesting;
 
-/// Desktop's `pin` glyph (`packages/ui/src/icons/catalog.ts`).
-static PIN: rune::Icon = rune::Icon {
-    name: "pin",
-    view: 16.0,
-    body: r#"<path d="M9.5 2.5L13.5 6.5M10.5 3.5L7.5 6.5H5.5L9.5 10.5V8.5L12.5 5.5M7.5 8.5L2.5 13.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
-};
+use items::{LayoutCtx, SUB_META, branch_run, is_slot_status, item_shows, session_project, status_mark};
+use nesting::{Nesting, guide_for, guide_line, nesting_of, row_start};
 
-/// Hide-until-reply glyph (eye with diagonal slash, matching `packages/ui/src/icons/catalog.ts` eye).
-static EYE_OFF: rune::Icon = rune::Icon {
-    name: "eye-off",
-    view: 16.0,
-    body: r#"<path d="M2.5 2.5L13.5 13.5M6.3 6.3A2 2 0 0 0 9.7 9.7M4.2 5.4C2.9 6.2 2 7.1 1.5 8C2.5 9.5 4.5 12 8 12C9.2 12 10.3 11.7 11.2 11.1M7 4.1C7.3 4 7.7 4 8 4C11.5 4 13.5 6.5 14.5 8C14.1 8.6 13.5 9.3 12.8 10" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
-};
+/// Dual-layer zero-rebuild hover swap (`sidebar.rs` `action_row` / `sections/row.rs` pattern):
+/// `rest` stays in flow at full width to drive row height; `hovered` overlays inset by
+/// `end_clear` so truncation shifts left of the action bar without rebuilds or layout shifts.
+fn hover_swap(key: &'static str, rest_el: El, hovered_el: El, end_clear: f32) -> El {
+    let hovered = row().key("hovered").pin(Some(0.0), Some(0.0), Some(end_clear), Some(0.0)).center_y().a11y_hidden().group_opacity(0.0, 1.0).child(hovered_el);
+    el().key(key).grow(1.0).shrink().min_w(0.0).child(row().key("rest").w_full().center_y().group_opacity(1.0, 0.0).child(rest_el)).child(hovered)
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_row(
     s: &App,
     p: &Pal,
     r: &Row,
+    next_depth: Option<usize>,
     pos: usize,
     size: usize,
     layout: Option<&RowLayout>,
@@ -48,7 +45,20 @@ pub(super) fn render_row(
 ) -> El {
     match r {
         Row::Draft(d) => render_draft_row(p, d, pos, size),
-        Row::Session(sr) => render_session_row(s, p, sr, pos, size, layout, servers, under_project, under_server, actions),
+        Row::Session(sr) => {
+            let row_el = render_session_row(s, p, sr, next_depth, pos, size, layout, servers, under_project, under_server, actions);
+            if sr.more.is_empty() {
+                return row_el;
+            }
+            let nesting = nesting_of(layout, under_project);
+            let mut mores = sr.more.clone();
+            mores.sort_unstable_by(|a, b| b.depth.cmp(&a.depth));
+            let mut stack = col().w_full().gap(2.0).child(row_el);
+            for more in mores {
+                stack = stack.child(render_subagent_more(p, nesting, more));
+            }
+            stack
+        }
     }
 }
 
@@ -65,156 +75,112 @@ pub(super) fn render_section_rows(
     let size = sec.rows.len();
     let mut list = col().w_full().gap(2.0);
     for (idx, r) in sec.rows.iter().enumerate() {
-        list = list.child(render_row(s, p, r, idx + 1, size, layout, servers, under_project, under_server, actions));
+        let next_depth = sec.rows.get(idx + 1).and_then(|n| match n {
+            Row::Session(sr) => Some(sr.depth),
+            Row::Draft(_) => None,
+        });
+        list = list.child(render_row(s, p, r, next_depth, idx + 1, size, layout, servers, under_project, under_server, actions));
     }
     list
 }
 
 fn render_draft_row(p: &Pal, d: &DraftRow, pos: usize, size: usize) -> El {
-    let uid = d.uid.clone();
-    let title = crate::tabs::draft_title(Some(&d.draft.preview));
-    row()
-        .key(format!("nav-draft-{}", d.draft.id))
-        .role("button")
-        .label(title.clone())
-        .focus_selected(d.selected)
-        .position_in_set(pos, size)
-        .w_full()
-        .h(28.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(6.0)
-        .clip_soft(0.0)
-        .fill(if d.selected { p.pressed } else { Color::TRANSPARENT })
-        .hover(if d.selected { p.pressed } else { p.hover })
-        .focus_inset(p)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.select_tab(&uid, tx))
-        .child(icon(&ic::EDIT, 14.0).color(p.icon_muted))
+    let draft_key = format!("nav-draft-{}", d.draft.id);
+    let ver = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (
+            (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
+            opencode_i18n::locale().id(),
+            session_view::scroller::device_scale().to_bits(),
+            (d.uid.as_str(), d.draft.id.as_ref(), d.draft.preview.as_ref(), d.selected, pos, size),
+        )
+            .hash(&mut h);
+        h.finish()
+    };
+    rune::memo(draft_key.as_str(), ver, || {
+        let uid = d.uid.clone();
+        let title = crate::tabs::draft_title(Some(&d.draft.preview));
+        row()
+            .key(draft_key.clone())
+            .role("button")
+            .label(title.clone())
+            .focus_selected(d.selected)
+            .position_in_set(pos, size)
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .clip_x()
+            .fill(if d.selected { p.pressed } else { Color::TRANSPARENT })
+            .hover(if d.selected { p.pressed } else { p.hover })
+            .focus_inset(p)
+            .on_press(move |s: &mut App, tx: &mut Tx| s.select_tab(&uid, tx))
+            .child(icon(&ic::EDIT, 14.0).color(p.icon_muted))
+            .child(
+                text(title)
+                    .font(if d.selected { UI_MED } else { UI })
+                    .color(p.text)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate()
+                    .dir(rune::Direction::Auto),
+            )
+    })
+}
+
+fn render_subagent_more(p: &Pal, nesting: Nesting, more: SubagentMore) -> El {
+    let start = row_start(nesting, more.depth);
+    let label = if more.expanded { t!("ui.common.showLess").to_owned() } else { t!("navigation.subagents.viewAll", count = more.count) };
+    let btn_key = more.element_key();
+    let wrap_key = format!("nav-sub-more-wrap-{}-{}", more.parent_uid, more.depth);
+    let parent_key = more.parent_key;
+    el().key(wrap_key).w_full()
+        .child(guide_line(p, "guide", guide_for(nesting, more.depth), 0.0, 6.0))
         .child(
-            text(title)
-                .font(UI_MED)
-                .color(p.text)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .truncate()
-                .dir(rune::Direction::Auto),
+            row().key(btn_key).role("button").label(label.clone()).expanded(more.expanded)
+                .w_full().h(28.0).pl(start).pr(8.0).center_y().radius(6.0).hover(p.hover).focus_inset(p)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.instant();
+                    let expanded = &mut super::state_mut(s).expanded_subagents;
+                    if !expanded.remove(&parent_key) { expanded.insert(parent_key.clone()); }
+                })
+                .child(text(label).font(UI_MED).color(p.faint).truncate()),
         )
 }
 
-/// The sidebar's status dots (`status_dot`), so switching layouts keeps them.
-fn status_mark(p: &Pal, st: Status) -> Option<El> {
-    use session_view::style::{DOT, Dot, status_dot};
-    match st {
-        // `ActivityRing`'s 14 (`navigation/row.tsx`).
-        Status::Working => Some(session_view::style::activity_ring_sized(p, 14.0)),
-        Status::Approval | Status::Question => Some(status_dot(p, Dot::Attention, DOT)),
-        Status::Failed => Some(status_dot(p, Dot::Failed, DOT)),
-        Status::Unread => Some(status_dot(p, Dot::Unread, DOT)),
-        Status::Idle => None,
-    }
-}
-
-fn session_project<'a>(s: &'a App, sr: &SessionRow) -> Option<&'a opencode_kit::model::Project> {
-    if let Some(pid) = sr.session.project_id.as_deref().filter(|id| *id != "global")
-        && let Some(proj) = s.project(pid)
-    {
-        return Some(proj);
-    }
-    if let Some(si) = s.session(&sr.session.id) {
-        return s.project_for_session(si);
-    }
-    if let Some(si) = s.inbox_archived().iter().find(|a| a.id == sr.session.id) {
-        return s.project_for_session(si);
-    }
-    None
-}
-
-struct LayoutCtx<'a> {
-    layout: &'a RowLayout,
-    servers: &'a [NavServer],
+/// Pure line-count and avatar-position summary for a detailed row so parent guide stems can be
+/// computed without entering `render_session_row`'s `rune::memo` on hits.
+fn detailed_line_meta(
+    sr: &SessionRow,
+    layout: &RowLayout,
+    servers_multi: bool,
     under_project: bool,
     under_server: bool,
-}
-
-/// Resolves a session's server display label from the collected `NavServer` list, falling back to
-/// `servers::registry::label_of` (which yields display name or stripped address;
-/// `packages/app/src/shell/navigation/row.tsx:463`).
-fn server_name(s: &App, servers: &[NavServer], key: &opencode_kit::servers::ServerKey) -> String {
-    servers
-        .iter()
-        .find(|srv| srv.key == *key && !srv.name.is_empty())
-        .map(|srv| srv.name.clone())
-        .unwrap_or_else(|| crate::servers::registry::label_of(s, key))
-}
-
-fn render_layout_item(
-    s: &App,
-    p: &Pal,
-    sr: &SessionRow,
-    ctx: &LayoutCtx<'_>,
-    item: RowItem,
-    title: &str,
-) -> Option<El> {
+) -> (usize, bool) {
     let info = &sr.session;
-    match item {
-        // Match `packages/app/src/shell/navigation/row.tsx` (`RowLines` `projectIcon`): 16 pt
-        // project avatar via `crates/project-icon`, omitted on subagents and under Project headers.
-        RowItem::ProjectIcon => (!ctx.under_project && sr.depth == 0).then(|| {
-            let project = session_project(s, sr);
-            el().key("avatar").size(16.0, 16.0).center().child(crate::icons::badge(s, p, project, &info.project_name))
-        }),
-        RowItem::Title => Some(
-            text(title.to_owned())
-                .font(UI_MED)
-                .color(if sr.archived { p.faint } else { p.text })
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .truncate(),
-        ),
-        RowItem::Time => {
-            if let Some(m) = status_mark(p, sr.status) {
-                Some(m)
-            } else {
-                let age = crate::switcher::relative_time(s.now_minute_ms(), info.activity);
-                (!age.is_empty()).then(|| text(age).font(SUB_META).color(p.faint))
-            }
+    let shows = |item: RowItem| match item {
+        RowItem::Title | RowItem::Time => true,
+        RowItem::ProjectName => !under_project && !info.project_name.is_empty(),
+        RowItem::Branch => info.branch.is_some() || info.detached,
+        RowItem::Worktree => info.worktree.is_some(),
+        RowItem::Server => !under_server && servers_multi,
+        RowItem::Subagents => info.running_children > 0,
+    };
+    let mut visible = 0usize;
+    let mut last_first: Option<RowItem> = None;
+    for lane in layout.visible_lines() {
+        if let Some(first) = lane.iter().copied().find(|&item| shows(item)) {
+            visible += 1;
+            last_first = Some(first);
         }
-        RowItem::ProjectName => (!ctx.under_project && !info.project_name.is_empty())
-            .then(|| text(info.project_name.clone()).font(SUB_META).color(p.faint).truncate()),
-        RowItem::Branch => info.branch.as_ref().map(|br| {
-            let mut r = row().gap(3.0).center_y().child(icon(&ic::BRANCH, 12.0).color(p.icon_muted));
-            if ctx.layout.form(FormItem::Branch) == ItemForm::Name {
-                r = r.child(text(br.clone()).font(SUB_META).color(p.faint).truncate());
-            }
-            r
-        }),
-        RowItem::Worktree => info.worktree.as_ref().map(|wt| {
-            row()
-                .gap(3.0)
-                .center_y()
-                .child(icon(&ic::OUTLINE_WORKTREE, 12.0).color(p.icon_muted))
-                .child(text(wt.clone()).font(SUB_META).color(p.faint).truncate())
-        }),
-        // Match `packages/app/src/shell/navigation/row.tsx:410,463,546` (`RowLines` / `Meta`):
-        // omit under Server headings and show the server's display name (or address), with a
-        // tooltip when rendered icon-only.
-        RowItem::Server => (!ctx.under_server && ctx.servers.len() > 1).then(|| {
-            let name = server_name(s, ctx.servers, &info.server);
-            let mut r = row().gap(3.0).center_y().shrink().min_w(0.0).child(icon(&ic::SERVER, 12.0).color(p.icon_muted));
-            if ctx.layout.form(FormItem::Server) == ItemForm::Name {
-                r = r.child(text(name).font(SUB_META).color(p.faint).truncate().dir(rune::Direction::Auto));
-            } else {
-                r = r.help(name);
-            }
-            r
-        }),
-        RowItem::Subagents => (info.running_children > 0).then(|| {
-            text(plural!("navigation.running", info.running_children)).font(SUB_META).color(p.faint)
-        }),
     }
+    let named_project = !under_project && layout.form(FormItem::ProjectName) != ItemForm::Text;
+    let avatar_on_last = named_project && !sr.hidden_until_reply && last_first == Some(RowItem::ProjectName);
+    (visible, avatar_on_last)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -222,6 +188,7 @@ fn render_session_row(
     s: &App,
     p: &Pal,
     sr: &SessionRow,
+    next_depth: Option<usize>,
     pos: usize,
     size: usize,
     layout: Option<&RowLayout>,
@@ -231,244 +198,248 @@ fn render_session_row(
     actions: &[RowAction],
 ) -> El {
     let info = &sr.session;
-    let title = crate::tabs::tab_title(&info.title);
-    let indent = (sr.depth.min(3) as f32) * 14.0;
-    let (srv_open, id_open) = (info.server.clone(), info.id.clone());
-    let (srv_hover, id_hover) = (info.server.clone(), info.id.clone());
-    let (srv_menu, id_menu, archived, pinned) = (info.server.clone(), info.id.clone(), sr.archived, sr.pinned);
-    let uid_menu = sr.uid().to_owned();
-    let act_menu = info.activity;
-    let mark = status_mark(p, sr.status);
-    let inline = inline_actions(p, sr, actions);
+    let nesting = nesting_of(layout, under_project);
     let detailed = layout.is_some();
-
-    let body = if let Some(layout) = layout {
-        let ctx = LayoutCtx { layout, servers, under_project, under_server };
-        let mut stack = col().grow(1.0).shrink().min_w(0.0).gap(1.0);
-        for lane in [&layout.line1, &layout.line2] {
-            let cells: Vec<El> = lane
-                .iter()
-                .filter_map(|&item| render_layout_item(s, p, sr, &ctx, item, &title))
-                .collect();
-            if !cells.is_empty() {
-                stack = stack.child(row().w_full().gap(6.0).center_y().children(cells));
-            }
-        }
-        if sr.hidden_until_reply {
-            stack = stack.child(text(t!("navigation.archived.hidden")).font(SUB_META).color(p.faint).truncate());
-        }
-        stack
-    } else if under_project || sr.depth > 0 {
-        row()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(8.0)
-            .center_y()
-            .children(mark)
-            .child(text(title.clone()).font(UI_MED).color(if sr.archived { p.faint } else { p.text }).grow(1.0).shrink().min_w(0.0).truncate())
-    } else {
-        // Match `packages/app/src/shell/navigation/row.tsx` (`NavigationSessionRow` compact
-        // `TabNavItem`): 16 pt project avatar (activity ring while working, unread cutout when
-        // unread), with trailing dot for attention/failure.
-        let project = session_project(s, sr);
-        let leading = match sr.status {
-            Status::Working => el().key("avatar").size(16.0, 16.0).center().child(session_view::style::activity_ring_sized(p, 12.0)),
-            Status::Unread => crate::icons::session_avatar(s, p, project, &info.project_name, false, true).key("avatar"),
-            _ => el().key("avatar").size(16.0, 16.0).center().child(crate::icons::badge(s, p, project, &info.project_name)),
-        };
-        let trailing = matches!(sr.status, Status::Approval | Status::Question | Status::Failed)
-            .then(|| status_mark(p, sr.status))
-            .flatten();
-        row()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(8.0)
-            .center_y()
-            .child(leading)
-            .child(text(title.clone()).font(UI_MED).color(if sr.archived { p.faint } else { p.text }).grow(1.0).shrink().min_w(0.0).truncate())
-            .children(trailing)
+    let servers_multi = servers.len() > 1;
+    let (visible_line_count, avatar_on_last_line) = match layout {
+        Some(base_layout) => detailed_line_meta(sr, base_layout, servers_multi, under_project, under_server),
+        None => (1usize, false),
     };
-
-    let h = if detailed { 44.0 } else { 28.0 };
     let target_mark = Target::on(&info.server, &info.id, Spot::Row);
     let marked = s.kernel.slots.get(&crate::session_menu::MENUS).on.as_ref() == Some(&target_mark);
-    row()
-        .key(format!("nav-row-{}", sr.uid()))
-        .role("button")
-        .label(title)
-        .focus_selected(sr.selected)
-        .position_in_set(pos, size)
-        .w_full()
-        .min_h(h)
-        .pl(8.0 + indent)
-        .pr(6.0)
-        .py(if detailed { 6.0 } else { 0.0 })
-        .gap(4.0)
-        .center_y()
-        .radius(6.0)
-        .focus_inset(p)
-        .hover_group_pointer()
-        .fill(if sr.selected || marked { p.pressed } else { Color::TRANSPARENT })
-        .hover(if sr.selected { p.pressed } else { p.hover })
-        .press(p.pressed)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-            use crate::session_menu::SessionMenuHost as _;
-            s.open_session(&srv_open, &id_open, tx);
-        })
-        .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
-            tx.live_only();
-            if inside && srv_hover == *crate::servers::runtime::active(s) {
-                s.prefetch_session(&id_hover);
-            }
-        })
-        .on_secondary_press(move |s: &mut App, press, tx| {
-            open_session_menu(s, &srv_menu, &id_menu, &uid_menu, act_menu, pinned, archived, press, tx);
-        })
-        .child(body)
-        .children(inline)
-}
+    let muted = crate::session_menu::preferences::muted(&info.server, &info.id);
+    let sel_key = format!("nav:{}", sr.session.key);
+    let multi_selected = crate::view::sidebar::selection::is_selected(s, &sel_key);
+    let hover_none = session_view::style::hover_none();
+    let age_label = layout
+        .filter(|l| !is_slot_status(sr.status) && l.visible_lines().into_iter().any(|lane| lane.contains(&RowItem::Time)))
+        .map(|_| crate::switcher::relative_time(s.now_minute_ms(), info.activity));
+    let needs_project = (!detailed && !under_project && sr.depth == 0)
+        || (detailed
+            && !under_project
+            && !info.project_name.is_empty()
+            && layout.is_some_and(|l| l.form(FormItem::ProjectName) != ItemForm::Text));
+    let project_ref = needs_project.then(|| session_project(s, sr)).flatten();
+    let project_key = project_ref
+        .as_deref()
+        .map(|pr| (pr.id.as_str(), pr.name.as_str(), pr.directory.as_str(), pr.icon.source(&pr.id), pr.icon.color.as_str()));
+    let server_label = (detailed && !under_server && servers_multi)
+        .then(|| items::server_name(s, servers, &info.server));
+    let row_key = format!("nav-row-{}", sr.uid());
+    let row_ver = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        let layout_key = layout.map(|l| {
+            (&l.line1, &l.line2, &l.line3, &l.hidden, l.branch_form, l.worktree_form, l.server_form, l.project_name_form)
+        });
+        (
+            (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
+            opencode_i18n::locale().id(),
+            session_view::scroller::device_scale().to_bits(),
+            hover_none,
+            (rune::Tracked::id(&s.appearance_state.icons), rune::Tracked::version(&s.appearance_state.icons)),
+            (&*info.key, &*info.uid, info.server.as_str(), info.id.as_str(), info.parent_id.as_deref(), &*info.title),
+            (&*info.directory, info.project_id.as_deref(), &*info.project_name, project_key, info.branch.as_deref(), info.detached, info.worktree.as_deref()),
+            (info.running_children, info.status, info.activity, info.archived, info.hidden),
+            (sr.status, sr.depth, sr.pinned, sr.selected, sr.archived, sr.hidden_until_reply, ArchiveAction::for_row(sr)),
+            (pos, size, under_project, under_server, marked, muted, multi_selected),
+            (layout_key, actions, servers_multi, server_label.as_deref(), age_label.as_deref()),
+        )
+            .hash(&mut h);
+        h.finish()
+    };
 
-fn inline_actions(p: &Pal, sr: &SessionRow, actions: &[RowAction]) -> Option<El> {
-    if actions.is_empty() {
-        return None;
-    }
-    let mut bar = row().gap(2.0).center_y().group_opacity(0.0, 1.0);
-    for &act in actions {
-        if act == RowAction::HideUntilReply && (sr.archived || sr.session.archived) {
-            continue;
-        }
-        let (srv, id, uid, activity, pinned, archived) = (
-            sr.session.server.clone(),
-            sr.session.id.clone(),
-            sr.uid().to_owned(),
-            sr.session.activity,
-            sr.pinned,
+    let row_el = rune::memo(row_key.as_str(), row_ver, || {
+        let title = crate::tabs::tab_title(&info.title);
+        let start = row_start(nesting, sr.depth);
+        let (srv_open, id_open) = (info.server.clone(), info.id.clone());
+        let (srv_hover, id_hover) = (info.server.clone(), info.id.clone());
+        let (srv_menu, id_menu, archived, pinned, archive_action) = (
+            info.server.clone(),
+            info.id.clone(),
             sr.archived,
+            sr.pinned,
+            ArchiveAction::for_row(sr),
         );
-        let (glyph, label) = match act {
-            RowAction::Archive => (&ic::ARCHIVE, if archived { t!("navigation.rowAction.undo.archive") } else { t!("navigation.rowAction.archive") }),
-            RowAction::Pin => (&PIN, if pinned { t!("navigation.rowAction.undo.pin") } else { t!("navigation.rowAction.pin") }),
-            RowAction::MarkRead => (&ic::CHECK, if sr.status == Status::Unread { t!("navigation.rowAction.markRead") } else { t!("navigation.rowAction.undo.markRead") }),
-            RowAction::HideUntilReply => (&EYE_OFF, t!("navigation.rowAction.hideUntilReply")),
+        let uid_menu = sr.uid().to_owned();
+        let act_menu = info.activity;
+        let act_count = visible_action_count(sr, actions);
+        let end_clear = actions_clear(act_count);
+        let always_show_actions = act_count > 0 && (marked || hover_none);
+        let hover_actions = act_count > 0 && !always_show_actions;
+        let inline = inline_actions(p, sr, actions, always_show_actions);
+        let make_title = || {
+            text(title.clone())
+                .font(if sr.selected { UI_MED } else { UI })
+                .color(if sr.archived { p.faint } else { p.text })
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .dir(rune::Direction::Auto)
         };
-        let btn = el()
-            .key(format!("nav-act-{}-{}", act.name(), sr.uid()))
-            .role("button")
-            .label_static(label)
-            .help(label)
-            .size(22.0, 22.0)
-            .radius(4.0)
-            .center()
-            .hover(p.layer2)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                tx.instant();
-                match act {
-                    RowAction::Archive => {
-                        if archived {
-                            crate::session_menu::preferences::show_again(s, &srv, &id);
-                            crate::servers::runtime::with_server(s, &srv, |s| s.unarchive_session(&id));
-                        } else {
-                            super::archive::select_next_if_current(s, &uid, tx);
-                            crate::servers::runtime::with_server(s, &srv, |s| s.archive_session(&id, tx));
+
+        let body = if let Some(base_layout) = layout {
+            let ctx = LayoutCtx {
+                s, p, sr, title: &title, layout: base_layout, servers, under_project, under_server,
+                named_project: !under_project && base_layout.form(FormItem::ProjectName) != ItemForm::Text,
+                age: age_label.as_deref(),
+            };
+            let mut lines: Vec<Vec<RowItem>> = base_layout.visible_lines().into_iter()
+                .map(|lane| lane.iter().copied().filter(|&item| item_shows(sr, &ctx, item)).collect())
+                .collect();
+            lines.retain(|l| !l.is_empty());
+            let in_slot = is_slot_status(sr.status) && lines.iter().any(|l| l.contains(&RowItem::Time));
+
+            let build_stack = |include_spinner: bool| {
+                let mut stack = col().grow(1.0).shrink().min_w(0.0).gap(1.0);
+                for (line_idx, line) in lines.iter().enumerate() {
+                    let mut cells: Vec<El> = Vec::with_capacity(line.len() + 2);
+                    if let Some((start, end)) = branch_run(&ctx, line) {
+                        ctx.push_items(line, &line[..start], include_spinner, false, &mut cells);
+                        let mut run_cells = Vec::with_capacity(end - start + 1);
+                        ctx.push_items(line, &line[start..end], include_spinner, true, &mut run_cells);
+                        if !run_cells.is_empty() {
+                            cells.push(row().key("nav-branch-run").h(16.0).min_w(80.0).shrink().gap(6.0).center_y().clip_soft(0.0).children(run_cells));
+                        }
+                        ctx.push_items(line, &line[end..], include_spinner, false, &mut cells);
+                    } else {
+                        ctx.push_items(line, line, include_spinner, false, &mut cells);
+                    }
+                    if line_idx == 0 {
+                        if !line.contains(&RowItem::Title) { cells.push(el().grow(1.0).shrink().min_w(0.0)); }
+                        if !in_slot && sr.status != Status::Idle && (include_spinner || sr.status != Status::Working)
+                            && let Some(m) = status_mark(p, sr.status)
+                        {
+                            cells.push(el().key("nav-row-status").size(16.0, 16.0).center().child(m));
+                        } else if muted && sr.status != Status::Working {
+                            cells.push(el().key("nav-row-muted").size(16.0, 16.0).center().child(crate::view::sidebar::pins::muted_mark(p)));
                         }
                     }
-                    RowAction::Pin => {
-                        let r = PinRef::new(srv.clone(), id.clone());
-                        pins::update(s, |d| if pinned { d.unpin(&r) } else { d.pin(r) });
-                    }
-                    RowAction::MarkRead => {
-                        let target = Target::on(&srv, &id, Spot::Row);
-                        let cmd = if crate::session_menu::unread::manual(s, &srv, &id) { "read" } else { "unread" };
-                        crate::session_menu::run(s, &target, cmd, tx);
-                    }
-                    RowAction::HideUntilReply => {
-                        super::archive::select_next_if_current(s, &uid, tx);
-                        crate::session_menu::preferences::hide_until_reply(s, &srv, &id, activity);
-                    }
+                    if !cells.is_empty() { stack = stack.child(row().w_full().gap(6.0).center_y().children(cells)); }
+                }
+                if sr.hidden_until_reply {
+                    stack = stack.child(text(t!("navigation.archived.hidden")).font(SUB_META).color(p.faint).truncate());
+                }
+                stack
+            };
+            if hover_actions { hover_swap("body", build_stack(true), build_stack(false), end_clear) } else { build_stack(true) }
+        } else {
+            let trailing_for = |make_trailing: &dyn Fn() -> Option<El>| {
+                let make = || match make_trailing() {
+                    Some(t) => row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().child(make_title()).child(t),
+                    None => make_title(),
+                };
+                if hover_actions { hover_swap("title", make(), make(), end_clear) } else { make() }
+            };
+            if under_project || sr.depth > 0 {
+                let show_muted = muted && sr.status != Status::Working;
+                let slot = trailing_for(&|| show_muted.then(|| crate::view::sidebar::pins::muted_mark(p)));
+                row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().children(status_mark(p, sr.status)).child(slot)
+            } else {
+                // Match `packages/app/src/shell/navigation/row.tsx` (`NavigationSessionRow` compact
+                // `TabNavItem`): 16 pt project avatar (activity ring while working, unread cutout when
+                // unread), with trailing dot for attention/failure.
+                let project = session_project(s, sr);
+                let leading = match sr.status {
+                    Status::Working => el().key("avatar").size(16.0, 16.0).center().child(session_view::style::activity_ring_sized(p, 12.0)),
+                    Status::Unread => crate::icons::session_avatar(s, p, project.as_deref(), &info.project_name, false, true).key("avatar"),
+                    _ => el().key("avatar").size(16.0, 16.0).center().child(crate::icons::badge(s, p, project.as_deref(), &info.project_name)),
+                };
+                let has_trailing = matches!(sr.status, Status::Approval | Status::Question | Status::Failed);
+                let show_muted = !has_trailing && muted && sr.status != Status::Working;
+                let slot = trailing_for(&|| {
+                    if has_trailing { status_mark(p, sr.status) } else if show_muted { Some(crate::view::sidebar::pins::muted_mark(p)) } else { None }
+                });
+                row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().child(leading).child(slot)
+            }
+        };
+
+        let h = if detailed && visible_line_count > 1 { 44.0 } else { 28.0 };
+        let highlighted = sr.selected || multi_selected;
+        let (sel_press, sel_ctx) = (sel_key.clone(), sel_key);
+        let row_el = row()
+            .key(row_key.clone())
+            .role("button")
+            .label(title)
+            .focus_selected(sr.selected)
+            .position_in_set(pos, size)
+            .w_full()
+            .min_h(h)
+            .pl(start)
+            .pr(ROW_END_PAD + if always_show_actions { end_clear } else { 0.0 })
+            .py(if detailed { 6.0 } else { 0.0 })
+            .center_y()
+            .radius(6.0)
+            .focus_inset(p)
+            .hover_group_focus()
+            .hover_motion(INSTANT, INSTANT)
+            .fill(if highlighted || marked { p.pressed } else { Color::TRANSPARENT })
+            .hover(if highlighted { p.pressed } else { p.hover })
+            .press(p.pressed)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                if crate::view::sidebar::selection::handle_press(s, &sel_press, tx) {
+                    return;
+                }
+                use crate::session_menu::SessionMenuHost as _;
+                s.open_session(&srv_open, &id_open, tx);
+            })
+            .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
+                tx.live_only();
+                if srv_hover == *crate::servers::runtime::active(s) {
+                    s.hover_prefetch(&id_hover, inside, tx);
                 }
             })
-            .child(icon(glyph, 13.0).color(p.icon_muted));
-        bar = bar.child(btn);
-    }
-    Some(bar)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn open_session_menu(
-    s: &mut App,
-    server: &opencode_kit::servers::ServerKey,
-    id: &str,
-    uid: &str,
-    activity: i64,
-    pinned: bool,
-    archived: bool,
-    press: rune::PointerPress,
-    tx: &mut Tx,
-) {
-    crate::session_menu::hydrate(s);
-    let target = Target::on(server, id, Spot::Row);
-    let key = nav_key(server, id);
-    let regenerating = s.kernel.slots.get(&crate::session_menu::MENUS).generating(server, id);
-    let subagent = crate::servers::runtime::with_server(s, server, |s| s.session(id).is_some_and(|i| i.parent.is_some())).unwrap_or(false);
-    let read = crate::servers::runtime::with_server(s, server, |s| {
-        crate::session_menu::lines(s, &target).into_iter().find_map(|line| match line {
-            crate::session_menu::Line::Item(i) if matches!(i.id, "read" | "unread") => Some(Item::new(i.id, i.title)),
-            _ => None,
-        })
-    })
-    .flatten();
-    let copy_sub = crate::servers::runtime::with_server(s, server, |s| crate::session_menu::copy::submenu(s, server, id)).flatten();
-    let mut menu = Menu::new(t!("command.category.session"))
-        .item(Item::new("rename", t!("common.rename")).enabled(!regenerating))
-        .item(Item::new("regenerate-title", t!("common.regenerateTitle")).enabled(!subagent && !regenerating))
-        .item(Item::new("pin", if pinned { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }));
-    for line in groups::group_menu_lines(s, &key) {
-        if let crate::session_menu::Line::Sub { id: sid, title, menu: sub } = line {
-            menu = menu.submenu(sid, title, sub);
-        }
-    }
-    menu = menu.items(read).separator();
-    if let Some(crate::session_menu::Line::Sub { id: sid, title, menu: sub }) = copy_sub {
-        menu = menu.submenu(sid, title, sub);
-    }
-    menu = menu
-        .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(server, id)))
-        .separator()
-        .items((!archived).then(|| Item::new("hide-until-reply", t!("navigation.rowAction.hideUntilReply"))))
-        .item(if archived { Item::new("unarchive", t!("sidebar.inbox.unarchive")) } else { Item::new("archive", t!("common.archive")) })
-        .item(Item::new("delete", format!("{}\u{2026}", t!("common.delete"))).danger(true));
-    let (srv, sid, row_uid) = (server.clone(), id.to_owned(), uid.to_owned());
-    s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = Some(target.clone());
-    tx.instant();
-    popup::open(s, menu, press, tx, move |s: &mut App, picked, tx| {
-        s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = None;
-        tx.instant();
-        let Some(picked) = picked else { return };
-        if groups::run_group_menu(s, &key, picked) {
-            return;
-        }
-        match picked {
-            "rename" => s.open_rename_dialog(&target),
-            "pin" => {
-                let r = PinRef::new(srv.clone(), sid.clone());
-                pins::update(s, |d| if pinned { d.unpin(&r) } else { d.pin(r) });
-            }
-            "hide-until-reply" => {
-                super::archive::select_next_if_current(s, &row_uid, tx);
-                crate::session_menu::preferences::hide_until_reply(s, &srv, &sid, activity);
-            }
-            "archive" => {
-                super::archive::select_next_if_current(s, &row_uid, tx);
-                crate::servers::runtime::with_server(s, &srv, |s| s.archive_session(&sid, tx));
-            }
-            "unarchive" => {
-                crate::session_menu::preferences::show_again(s, &srv, &sid);
-                crate::servers::runtime::with_server(s, &srv, |s| s.unarchive_session(&sid));
-            }
-            "delete" => s.ask_delete_on(&srv, &sid),
-            other => crate::session_menu::run(s, &target, other, tx),
+            .on_secondary_press(move |s: &mut App, press, tx| {
+                if crate::view::sidebar::selection::handle_context_menu(s, &sel_ctx, press, tx) {
+                    return;
+                }
+                open_session_menu(s, &srv_menu, &id_menu, &uid_menu, act_menu, pinned, archived, archive_action, press, tx);
+            })
+            .child(body)
+            .children(inline);
+        if muted {
+            let tab_status = match sr.status {
+                Status::Working => Some(rune_kit::shell::TabItemStatus::Busy),
+                Status::Approval | Status::Question => Some(rune_kit::shell::TabItemStatus::Attention),
+                Status::Failed => Some(rune_kit::shell::TabItemStatus::Failed),
+                Status::Unread => Some(rune_kit::shell::TabItemStatus::Unread),
+                Status::Idle => None,
+            };
+            row_el.description(crate::view::sidebar::pins::muted_description(tab_status))
+        } else {
+            row_el
         }
     });
+
+    let has_child_next = next_depth.is_some_and(|d| d > sr.depth);
+    let guide_continues = next_depth.is_some_and(|d| d >= sr.depth) || sr.more.iter().any(|m| m.depth == sr.depth);
+    // Start the parent stem 2 pt below the parent's leading icon/avatar and pin to the row's
+    // bottom edge so it connects down to the first child without crossing text. In Detailed or
+    // Custom layouts, only draw a stem when the project avatar sits on the last rendered line;
+    // otherwise the guide starts cleanly at the first child row below the parent's last line.
+    let stem_top = if !has_child_next {
+        None
+    } else if !detailed {
+        // 28 pt compact row with 16 pt icon/title centered at y = 6..22.
+        Some(24.0)
+    } else if nesting == Nesting::Named && avatar_on_last_line {
+        // Detailed row: py 6 + preceding 16 pt lines (with 1 pt gap) + 16 pt avatar + 2 pt gap.
+        Some(24.0 + visible_line_count.saturating_sub(1) as f32 * 17.0)
+    } else {
+        None
+    };
+
+    if sr.depth == 0 && stem_top.is_none() {
+        return row_el;
+    }
+    let mut wrap = el().w_full().child(row_el);
+    if sr.depth > 0 {
+        let guide_bottom = if guide_continues { 0.0 } else if detailed { 8.0 } else { 6.0 };
+        wrap = wrap.child(guide_line(p, "guide", guide_for(nesting, sr.depth), 0.0, guide_bottom));
+    }
+    if let Some(top) = stem_top {
+        wrap = wrap.child(guide_line(p, "stem", guide_for(nesting, sr.depth + 1), top, 0.0));
+    }
+    wrap
 }

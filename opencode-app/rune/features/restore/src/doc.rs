@@ -39,11 +39,6 @@ pub fn read_window(host: &dyn RestoreHost) -> WindowDoc {
     WindowDoc::from_json(&load_window_raw(host))
 }
 
-/// Decodes a [`WindowDoc`] directly from a raw window-namespace JSON object.
-pub fn read_window_json(raw: &Value) -> WindowDoc {
-    WindowDoc::from_json(raw)
-}
-
 /// Window `host`'s drafts the storage holds: `(tab key, draft)` for each in memory, and the
 /// document keys still on disk to load via [`RestoreHost::storage_load_docs`].
 pub fn window_drafts(host: &dyn RestoreHost) -> (Vec<(TabKey, Value)>, Vec<String>) {
@@ -70,6 +65,20 @@ pub fn save_window_key(host: &mut dyn RestoreHost, key: &str, value: &Value) {
     match value {
         Value::Null => host.storage_delete(&ns, key),
         v => host.storage_set_json(&ns, key, v),
+    }
+}
+
+/// Owned variant of [`save_window_key`] that hands `value` directly to
+/// [`RestoreHost::storage_set_json_owned`] so hosts can serialize JSON off the UI thread.
+pub fn save_window_key_owned(host: &mut dyn RestoreHost, key: &str, value: Value) {
+    let window_id = host.window_id();
+    if window_id.is_empty() {
+        return;
+    }
+    let ns = opencode_storage::window_namespace(window_id);
+    match value {
+        Value::Null => host.storage_delete(&ns, key),
+        v => host.storage_set_json_owned(&ns, key, v),
     }
 }
 

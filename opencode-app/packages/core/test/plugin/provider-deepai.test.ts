@@ -1,5 +1,4 @@
 import { AI, ai } from "@opencode/ai/effect"
-import { RequestExecutor } from "@opencode/ai/route"
 import { Integration } from "@opencode/core/integration"
 import { Model } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -79,10 +78,10 @@ const fixture = Effect.gen(function* () {
     const resolver = yield* ModelResolver.Service
     const resolved = yield* resolver.resolve(Model.Ref.make({ providerID, id: modelID, ...(variant ? { variant } : {}) }))
     if (!resolved) throw new Error("Expected a DeepAI model")
-    expect(resolved.model.route.id).toBe("openai-compatible-chat")
-    return yield* AI.stream(ai.request({ model: resolved.model, prompt: "Hello" })).pipe(
+    expect(resolved.model.api.name).toBe("chat-completions")
+    return yield* ai.stream(ai.request({ model: resolved.model, prompt: "Hello" })).pipe(
       Stream.runCollect,
-      Effect.provide(AI.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.fresh)),
+      Effect.provide(AI.layer.pipe(Layer.fresh)),
       Effect.provideService(HttpClient.HttpClient, http),
     )
   }).pipe(Effect.provide(ModelResolver.layer))

@@ -8,8 +8,9 @@
 //! drafts under its own id (`store`), and every window open at quit opens again where it was.
 //! A tab dragged off the strip opens in a window of its own under the pointer (`tear`).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
 use opencode_kit::client::{Incoming, Request, Write};
 use rune::{AppHandle, WindowHandle};
@@ -17,20 +18,29 @@ use rune::{AppHandle, WindowHandle};
 use crate::App;
 
 pub mod close;
+#[cfg(not(target_arch = "wasm32"))]
 mod life;
 mod open;
 pub mod peer;
+pub(crate) mod persist_poll;
+mod persistence;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod placement;
 pub mod reopen;
+mod settings_sync;
 pub mod store;
 pub mod taskbar;
 pub mod tear;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tear_stories;
 
 pub use open::{new_window, open_settings_window};
+pub use persistence::quit_saved;
+pub use settings_sync::{sync_color_scheme, sync_keep_service_running, sync_server_removed, sync_settings, sync_zoom};
 
 /// Persistent frame key and window id for the singleton popped-out Settings window
 /// (`packages/desktop/src/main/windows/index.ts`, `opencode#67759`).
+#[cfg(not(target_arch = "wasm32"))]
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
 /// What kind of top-level window this `App` runs in (`WindowKind`, `opencode#67759`).
@@ -42,7 +52,11 @@ pub enum Kind {
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{launch, open_rest, opened};
+#[cfg(not(target_arch = "wasm32"))]
 pub use reopen::reopen;
+
+#[cfg(not(target_arch = "wasm32"))]
+use placement::PlacementSave;
 
 /// One window's identity and what it tracks of itself.
 #[derive(Default)]
@@ -53,25 +67,32 @@ pub struct Window {
     /// Main app window or dedicated popped-out Settings window (`opencode#67759`).
     pub kind: Kind,
     /// Initial `(page, server)` handed to a freshly opened Settings window.
+    #[cfg(not(target_arch = "wasm32"))]
     pub settings_target: Option<(crate::settings::pages::Page, opencode_kit::servers::ServerKey)>,
     /// The one window of a profile that never saved a window list: Desktop's tabs come into it
     /// (`crate::seed`).
     pub fresh: bool,
-    /// Where it is, and the frame restoring it returns to.
-    pub placement: placement::Placement,
-    /// When `placement` was last read (`App::clock`).
-    read_at: std::cell::Cell<f64>,
+    /// Where it is, and the frame restoring it returns to. Stored in a `Cell` so coalesced
+    /// `on_placement` updates do not bump `Tracked<Window>` during window drags.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub placement: std::cell::Cell<placement::Placement>,
+    /// Last saved frame and debounced pending save driven by `App::on_placement`.
+    #[cfg(not(target_arch = "wasm32"))]
+    placement_save: std::cell::Cell<PlacementSave>,
     /// What its taskbar button shows.
+    #[cfg(not(target_arch = "wasm32"))]
     pub taskbar: taskbar::Taskbar,
-    /// The frame last saved.
-    saved: Option<store::Frame>,
     /// The tab strip's rect in window points, where a tab dropped from another window lands.
+    #[cfg(not(target_arch = "wasm32"))]
     pub strip: Option<[f32; 4]>,
     /// A tab being dragged out of this window's strip into a window of its own.
+    #[cfg(not(target_arch = "wasm32"))]
     pub tear: tear::Tear,
     /// Tabs the window opened with (a torn-out tab), and their drafts.
+    #[cfg(not(target_arch = "wasm32"))]
     pub seed: Option<open::Seed>,
     /// How it starts its life: open, or a torn-out tab's window following the pointer.
+    #[cfg(not(target_arch = "wasm32"))]
     pub life: life::Life,
     /// The last window, hidden by Close Window on macOS while the app keeps running.
     pub hidden: bool,
@@ -118,7 +139,35 @@ pub fn first_saved() -> Window {
     Window::new(ids.swap_remove(0), fresh)
 }
 
+/// Deterministic 64-bit FNV-1a hash of `bytes` for stable per-server browser window and cache keys.
+pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut hash = OFFSET_BASIS;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+/// Initial window identity for [`App::new`]:
+/// - Native: preserves harness-write persistence ([`first_saved`]), otherwise [`Window::unsaved`].
+/// - Browser (`wasm32`): per-tab `sessionStorage`-backed `browser.<fnv1a64>.<sub8>` ID seeded from
+///   the server's last active window snapshot so sibling tabs never clobber each other's open tabs,
+///   routes, or drafts; fixtures and demos stay unsaved.
+pub fn initial_window() -> Window {
+    #[cfg(target_arch = "wasm32")]
+    if crate::attended() && crate::arg("--fixture").is_none() && !crate::demo::requested() {
+        let server = crate::launch::initial_server();
+        let canonical = server.base.trim_end_matches('/');
+        return Window::new(store::web_tab_window_id(canonical), false);
+    }
+    if crate::harness_writes() { first_saved() } else { Window::unsaved() }
+}
+
 /// An open window: its handles, where its strip is, and its life.
+#[cfg(not(target_arch = "wasm32"))]
 struct Open {
     id: String,
     handle: WindowHandle,
@@ -128,11 +177,14 @@ struct Open {
     /// When it last came to the front (`FOCUSES`): of windows under one point, the latest is on top.
     focused: u64,
     /// Whether this window currently holds OS focus (`on_focus`).
+    #[cfg(target_os = "linux")]
     has_focus: bool,
     /// False between `register` and this window's first `sync_shown` (`servers::runtime::leave`):
     /// while unreported, another window's `App::rest` treats this window as showing everything so
     /// shared transcripts and user-message metadata are never evicted in the startup gap.
     reported: bool,
+    /// Whether Settings (inline or dedicated window) is open in this window.
+    settings_open: bool,
     /// Stamp of `(tabs, route)` when `shown` was last refreshed.
     shown_stamp: u64,
     /// Every `(server, session_id)` this window holds in its tabs or active route, so another
@@ -143,80 +195,51 @@ struct Open {
     pages: Vec<crate::session_pages::CacheRef>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     /// Every open window, in the order they opened (the UI thread's, which all windows share),
     /// and a window kept at its close while the app ends.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     /// Counts windows coming to the front.
     static FOCUSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static QUIT: RefCell<QuitSave> = const { RefCell::new(QuitSave::Idle) };
-}
-
-/// The quit's save: Rune runs `on_quit` in every open window, one after another; each queues
-/// what it keeps, and the last lands all of it in one transaction (a Windows session may end
-/// the process once the hooks returned).
-#[derive(Debug, Default, PartialEq, Eq)]
-enum QuitSave {
-    #[default]
-    Idle,
-    /// The windows whose `on_quit` hasn't run yet.
-    Saving { left: Vec<String> },
-}
-
-enum QuitEvent {
-    /// Window `id`'s `on_quit` queued its rows; `open` are the windows open now.
-    Saved { id: String, open: Vec<String> },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum QuitEffect {
-    None,
-    /// Every window queued: land it all.
-    Flush,
-}
-
-impl QuitSave {
-    fn step(self, event: QuitEvent) -> (QuitSave, QuitEffect) {
-        let QuitEvent::Saved { id, open } = event;
-        let left: Vec<String> = match self {
-            QuitSave::Idle => open.into_iter().filter(|w| *w != id).collect(),
-            QuitSave::Saving { left } => left.into_iter().filter(|w| *w != id && open.contains(w)).collect(),
-        };
-        if left.is_empty() {
-            return (QuitSave::Idle, QuitEffect::Flush);
-        }
-        (QuitSave::Saving { left }, QuitEffect::None)
-    }
-}
-
-/// Window `id` queued what it keeps for the quit; the last window to do so lands every window's
-/// rows in one transaction and waits for it.
-pub fn quit_saved(id: &str) {
-    let open = OPEN.with(|o| o.borrow().iter().map(|w| w.id.clone()).collect());
-    let effect = QUIT.with(|q| {
-        let state = std::mem::take(&mut *q.borrow_mut());
-        let (next, effect) = state.step(QuitEvent::Saved { id: id.to_owned(), open });
-        *q.borrow_mut() = next;
-        effect
-    });
-    if effect == QuitEffect::Flush {
-        crate::storage::flush(opencode_storage::FlushReason::Quit, true);
-    }
 }
 
 /// Window `id` is on screen: other windows can reach it from now on.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn register(id: &str, handle: WindowHandle, app: AppHandle<App>, life: life::Life) {
     OPEN.with(|o| {
         let mut o = o.borrow_mut();
         o.retain(|w| w.id != id);
-        o.push(Open { id: id.to_owned(), handle, app, strip: None, life, focused: 0, has_focus: false, reported: false, shown_stamp: 0, shown: Vec::new(), pages: Vec::new() });
+        o.push(Open {
+            id: id.to_owned(),
+            handle,
+            app,
+            strip: None,
+            life,
+            focused: 0,
+            #[cfg(target_os = "linux")]
+            has_focus: false,
+            reported: false,
+            settings_open: life.is_settings(),
+            shown_stamp: 0,
+            shown: Vec::new(),
+            pages: Vec::new(),
+        });
     });
     focused(id);
 }
 
 /// Records the `(server, session_id)` entries this window holds in its open tabs and active route
 /// (plus its `Pages` prefetch cache handle), so another window's `App::rest` never evicts sessions
+/// or user-message metadata still live here (no-op on single-window `wasm32`).
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn sync_shown(_s: &App) {}
+
+/// Records the `(server, session_id)` entries this window holds in its open tabs and active route
+/// (plus its `Pages` prefetch cache handle), so another window's `App::rest` never evicts sessions
 /// or user-message metadata still live here.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn sync_shown(s: &App) {
     if s.window.id.is_empty() {
         return;
@@ -230,6 +253,7 @@ pub fn sync_shown(s: &App) {
         let mut o = o.borrow_mut();
         let Some(w) = o.iter_mut().find(|w| w.id == s.window.id) else { return };
         w.reported = true;
+        w.settings_open = s.settings_open() || s.window.is_settings();
         if !crate::servers::runtime::same_cache_refs(s, &w.pages) {
             w.pages = crate::servers::runtime::all_cache_refs(s);
         }
@@ -249,13 +273,51 @@ pub fn sync_shown(s: &App) {
     });
 }
 
+/// True when Settings (either inline or the dedicated popped-out Settings window) is currently
+/// open in `s` or any other live window in this process.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub(crate) fn any_window_settings_open(s: &App) -> bool {
+    s.settings_open() || s.window.is_settings()
+}
+
+/// True when Settings (either inline or the dedicated popped-out Settings window) is currently
+/// open in `s` or any other live window in this process.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn any_window_settings_open(s: &App) -> bool {
+    s.settings_open()
+        || s.window.is_settings()
+        || OPEN.with(|o| {
+            o.borrow()
+                .iter()
+                .any(|w| w.life != life::Life::Kept && (w.life.is_settings() || w.settings_open))
+        })
+}
+
 /// True when any other open window was registered but has not yet completed its first turn and
 /// reported its shown tabs/route.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn any_other_window_unreported(_exclude_id: &str) -> bool {
+    false
+}
+
+/// True when any other open window was registered but has not yet completed its first turn and
+/// reported its shown tabs/route.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn any_other_window_unreported(exclude_id: &str) -> bool {
     OPEN.with(|o| o.borrow().iter().any(|w| w.id != exclude_id && !w.reported))
 }
 
 /// Every session id open in a tab or active route of any OTHER open window on `server`.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn other_windows_shown(_exclude_id: &str, _server: &opencode_kit::servers::ServerKey) -> Vec<String> {
+    Vec::new()
+}
+
+/// Every session id open in a tab or active route of any OTHER open window on `server`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn other_windows_shown(exclude_id: &str, server: &opencode_kit::servers::ServerKey) -> Vec<String> {
     OPEN.with(|o| {
         o.borrow()
@@ -266,7 +328,47 @@ pub fn other_windows_shown(exclude_id: &str, server: &opencode_kit::servers::Ser
     })
 }
 
+/// Every session id open in a tab or active route of any OTHER live window, across all servers.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub(crate) fn other_windows_all_shown(_exclude_id: &str) -> Vec<String> {
+    Vec::new()
+}
+
+/// Every session id open in a tab or active route of any OTHER live window, across all servers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn other_windows_all_shown(exclude_id: &str) -> Vec<String> {
+    OPEN.with(|o| {
+        o.borrow()
+            .iter()
+            .filter(|w| w.id != exclude_id && w.life != life::Life::Kept)
+            .flat_map(|w| w.shown.iter().map(|(_, sid)| sid.clone()))
+            .collect()
+    })
+}
+
+/// Whether any OTHER live window besides `exclude_id` is currently open.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub(crate) fn any_other_live_window(_exclude_id: &str) -> bool {
+    false
+}
+
+/// Whether any OTHER live window besides `exclude_id` is currently open.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn any_other_live_window(exclude_id: &str) -> bool {
+    OPEN.with(|o| o.borrow().iter().any(|w| w.id != exclude_id && w.life != life::Life::Kept))
+}
+
 /// User message ids held by every OTHER open window's per-window `Pages` prefetch cache.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn other_windows_cached_user_messages(_exclude_id: &str) -> Vec<String> {
+    Vec::new()
+}
+
+/// User message ids held by every OTHER open window's per-window `Pages` prefetch cache.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn other_windows_cached_user_messages(exclude_id: &str) -> Vec<String> {
     OPEN.with(|o| {
         o.borrow()
@@ -279,6 +381,7 @@ pub fn other_windows_cached_user_messages(exclude_id: &str) -> Vec<String> {
 }
 
 /// Window `id` came to the front.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn focused(id: &str) {
     let n = FOCUSES.with(|f| {
         f.set(f.get() + 1);
@@ -288,14 +391,22 @@ pub fn focused(id: &str) {
 }
 
 /// Records whether window `id` currently holds OS focus (`on_focus`).
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn set_focused(_id: &str, _has_focus: bool) {}
+
+/// Records whether window `id` currently holds OS focus (`on_focus`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn set_focused(id: &str, has_focus: bool) {
     if has_focus {
         focused(id);
     }
+    #[cfg(target_os = "linux")]
     OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.has_focus = has_focus));
 }
 
 /// Whether any live window of this process currently holds OS focus (from `on_focus`).
+#[cfg(target_os = "linux")]
 pub fn any_focused() -> bool {
     OPEN.with(|o| o.borrow().iter().any(|w| w.life != life::Life::Kept && w.has_focus))
 }
@@ -305,34 +416,33 @@ pub fn any_focused() -> bool {
 /// On macOS and Windows, `rune_notify::app_focused()` asks the OS directly. On Linux,
 /// `rune_notify::app_focused()` always returns `false` because Wayland has no process-wide
 /// foreground query, so we read the focus state tracked from each window's `on_focus` events.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn app_focused(s: &App) -> bool {
     #[cfg(target_os = "linux")]
     {
         (!s.window.hidden && s.window.focused) || any_focused()
     }
-    #[cfg(all(not(target_os = "linux"), not(target_arch = "wasm32")))]
+    #[cfg(not(target_os = "linux"))]
     {
         let _ = s;
         rune_notify::app_focused()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = s;
-        false
     }
 }
 
 /// Steps window `id`'s life (`life::Life`); the list saved for the next launch follows.
 /// Returns what the window does itself (keeping its frame).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn life(id: &str, event: life::LifeEvent) -> life::LifeEffect {
-    let effect = OPEN.with(|o| {
-        let mut o = o.borrow_mut();
-        let w = o.iter_mut().find(|w| w.id == id)?;
-        let (next, effect) = w.life.step(event);
-        w.life = next;
-        o.retain(|w| w.life != life::Life::Closed);
-        Some(effect)
-    }).unwrap_or(life::LifeEffect::None);
+    let effect = OPEN
+        .with(|o| {
+            let mut o = o.borrow_mut();
+            let w = o.iter_mut().find(|w| w.id == id)?;
+            let (next, effect) = w.life.step(event);
+            w.life = next;
+            o.retain(|w| w.life != life::Life::Closed);
+            Some(effect)
+        })
+        .unwrap_or(life::LifeEffect::None);
     match effect {
         life::LifeEffect::SaveIds => store::save_ids(&saved_ids()),
         life::LifeEffect::Forget => {
@@ -347,162 +457,91 @@ pub fn life(id: &str, event: life::LifeEvent) -> life::LifeEffect {
 /// The windows that open again next launch, in the order they opened: the open ones, and one
 /// kept at its close (`Life::Kept`: the last window's close button or Alt+F4, which the app's
 /// quit follows).
+#[cfg(not(target_arch = "wasm32"))]
 fn saved_ids() -> Vec<String> {
     OPEN.with(|o| o.borrow().iter().filter(|w| w.life.listed()).map(|w| w.id.clone()).collect())
 }
 
 /// Number of currently open main host windows (`App:HostWindowCount`).
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn host_window_count() -> usize {
+    0
+}
+
+/// Number of currently open main host windows (`App:HostWindowCount`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn host_window_count() -> usize {
     OPEN.with(|o| o.borrow().iter().filter(|w| w.life.saved()).count())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_apps(mut pred: impl FnMut(&Open) -> bool) -> Vec<AppHandle<App>> {
+    OPEN.with(|o| o.borrow().iter().filter(|w| pred(w)).map(|w| w.app.clone()).collect())
+}
+
 /// Wakes every currently open host window so process-wide plugin updates (dock badge,
 /// `App.HostWindowClosed`, `Workspace.Removed`) apply promptly.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn wake_all_windows() {}
+
+/// Wakes every currently open host window so process-wide plugin updates (dock badge,
+/// `App.HostWindowClosed`, `Workspace.Removed`) apply promptly.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wake_all_windows() {
-    let apps: Vec<AppHandle<App>> = OPEN.with(|o| o.borrow().iter().map(|w| w.app.clone()).collect());
-    for app in apps {
+    for app in open_apps(|_| true) {
         app.wake();
     }
 }
 
-/// Syncs `settings.scheme` and the native window color scheme across every other open window.
-pub fn sync_color_scheme(exclude_id: &str, scheme: crate::settings::Scheme) {
-    let color_scheme = scheme.color_scheme();
-    let others: Vec<AppHandle<App>> = OPEN.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|w| w.id != exclude_id && w.life != life::Life::Kept)
-            .map(|w| w.app.clone())
-            .collect()
-    });
-    for app in others {
-        app.update_if(move |s, tx| {
-            if s.settings.scheme == scheme {
-                return false;
-            }
-            s.settings.scheme = scheme;
-            tx.set_color_scheme(color_scheme);
-            tx.instant();
-            true
-        });
-    }
-}
+/// Runs `f` on every currently open live window other than `exclude_id`.
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub(super) fn for_each_other_live_window(_exclude_id: &str, _f: impl FnMut(AppHandle<App>)) {}
 
-/// Syncs `settings.keep_service_running` across every other open host window so quitting from
-/// another window cannot overwrite the process-wide quit policy with a stale value.
-pub fn sync_keep_service_running(exclude_id: &str, enabled: bool) {
-    let others: Vec<AppHandle<App>> = OPEN.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|w| w.id != exclude_id && w.life != life::Life::Kept)
-            .map(|w| w.app.clone())
-            .collect()
-    });
-    for app in others {
-        app.update_if(move |s, _| {
-            if s.settings.keep_service_running == enabled {
-                return false;
-            }
-            s.settings.keep_service_running = enabled;
-            true
-        });
-    }
-}
-
-/// Syncs persisted `Settings` across every other open window (`settings/model.tsx` `sync: true`,
-/// `opencode#67759`): changes made in the popped-out Settings window apply live to main windows.
-pub fn sync_settings(exclude_id: &str, next: &crate::settings::Settings) {
-    let others: Vec<AppHandle<App>> = OPEN.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|w| w.id != exclude_id && w.life != life::Life::Kept)
-            .map(|w| w.app.clone())
-            .collect()
-    });
-    for app in others {
-        let next = next.clone();
-        app.update_if(move |s, tx| {
-            if *s.settings == next {
-                return false;
-            }
-            let prev_scheme = s.settings.scheme;
-            let prev_fonts = crate::settings::families(&s.settings);
-            let prev_layout = s.settings.effective_tab_layout();
-            let prev_reduce = s.settings.reduce_motion;
-            let prev_term_font = (s.settings.terminal_font, s.settings.terminal_font_name.clone());
-            let prev_keybinds = s.settings.keybinds.clone();
-            let prev_spell = s.settings.spellcheck_languages.clone();
-            *s.settings = next;
-            if prev_scheme != s.settings.scheme {
-                tx.set_color_scheme(s.settings.scheme.color_scheme());
-            }
-            let next_fonts = crate::settings::families(&s.settings);
-            if prev_fonts != next_fonts {
-                tx.set_font_families(next_fonts.0, next_fonts.1);
-            }
-            if prev_layout != s.settings.effective_tab_layout() {
-                s.sync_tab_layout(tx);
-            }
-            if prev_reduce != s.settings.reduce_motion {
-                s.apply_reduce_motion();
-            }
-            if prev_term_font != (s.settings.terminal_font, s.settings.terminal_font_name.clone()) {
-                s.diag.knobs.set(&crate::terminal::TERM_FONT, s.settings.terminal_font as f32);
-                crate::terminal::set_custom_font(&s.settings.terminal_font_name);
-            }
-            if prev_keybinds != s.settings.keybinds {
-                crate::keymap::overrides::apply(&s.settings.keybinds);
-                crate::menubar::refresh();
-            }
-            if prev_spell != s.settings.spellcheck_languages {
-                rune::spell::set_languages(&s.settings.spellcheck_languages);
-            }
-            tx.instant();
-            true
-        });
-    }
-}
-
-/// Syncs interface zoom set from Settings > Appearance across every other open window.
-pub fn sync_zoom(exclude_id: &str, level: f32) {
-    let others: Vec<AppHandle<App>> = OPEN.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|w| w.id != exclude_id && w.life != life::Life::Kept)
-            .map(|w| w.app.clone())
-            .collect()
-    });
-    for app in others {
-        app.update_if(move |s, tx| {
-            if (*s.zoom - level).abs() < f32::EPSILON {
-                return false;
-            }
-            *s.zoom = level;
-            s.gestures.zoom_pinch.leveled();
-            tx.instant();
-            true
-        });
+/// Runs `f` on every currently open live window other than `exclude_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn for_each_other_live_window(exclude_id: &str, mut f: impl FnMut(AppHandle<App>)) {
+    for app in open_apps(|w| w.id != exclude_id && w.life != life::Life::Kept) {
+        f(app);
     }
 }
 
 /// Closes the popped-out Settings window when the last main window closes
 /// (`packages/desktop/src/main/windows/index.ts`, `opencode#67759`).
+#[cfg(not(target_arch = "wasm32"))]
 fn close_settings_window() {
-    let settings: Vec<AppHandle<App>> = OPEN.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|w| w.life.is_settings())
-            .map(|w| w.app.clone())
-            .collect()
-    });
-    for app in settings {
+    for app in open_apps(|w| w.life.is_settings()) {
         app.close();
     }
 }
+
+/// Window `id`'s native handle, while it's open (always `None` on single-window `wasm32`).
+#[cfg(target_arch = "wasm32")]
+#[inline]
+pub fn handle(_id: &str) -> Option<WindowHandle> {
+    None
+}
+
 /// Window `id`'s native handle, while it's open (a kept window has closed: its frame was saved
 /// as it did).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn handle(id: &str) -> Option<WindowHandle> {
     OPEN.with(|o| o.borrow().iter().find(|w| w.id == id && w.life != life::Life::Kept).map(|w| w.handle.clone()))
+}
+
+/// The most recently focused open main window (`Life::Open`): its id, native handle, and app
+/// handle.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn focused_main() -> Option<(String, WindowHandle, AppHandle<App>)> {
+    OPEN.with(|o| {
+        o.borrow()
+            .iter()
+            .filter(|w| w.life.saved())
+            .max_by_key(|w| w.focused)
+            .map(|w| (w.id.clone(), w.handle.clone(), w.app.clone()))
+    })
 }
 
 /// Window `s`'s view scale (`device_scale`) before or outside `view`: its live OS window's
@@ -515,123 +554,36 @@ pub fn view_scale(s: &App) -> f32 {
         .or_else(|| crate::arg("--scale").and_then(|v| v.parse::<f32>().ok()))
         .filter(|&v| v > 0.0);
     match win {
-        Some(w) => w * (*s.zoom).clamp(0.25, 4.0),
+        Some(w) => w * s.effective_zoom().clamp(0.25, 4.0),
         None => session_view::scroller::device_scale(),
     }
 }
 
 /// A window's own reads and writes on `server`. The event stream is its server's, which every
 /// window on it shares (`peer`).
-pub fn connect(server: &opencode_kit::client::Server, wake: rune::Waker) -> (Sender<Request>, Sender<Write>, Receiver<Incoming>) {
+pub fn connect(server: &opencode_kit::client::Server, wake: rune::Waker) -> (rune::task::Queue<Request>, rune::task::Queue<Write>, Receiver<Incoming>) {
     opencode_kit::client::connect_workers(server.clone(), wake)
 }
 
-
 impl App {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_window_strip(&mut self, strip: Option<[f32; 4]>) {
+        self.window.strip = strip;
+        let id = rune::Tracked::untracked(&self.window).id.clone();
+        OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.strip = strip));
+    }
+
+    /// Notes the strip's rect for drops from other windows: laid out in the view's points, kept
+    /// in the window's (times the zoom), as other windows find it (no-op on single-window `wasm32`).
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn strip_laid_out(&mut self, _rect: [f32; 4]) {}
+
     /// Notes the strip's rect for drops from other windows: laid out in the view's points, kept
     /// in the window's (times the zoom), as other windows find it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn strip_laid_out(&mut self, rect: [f32; 4]) {
-        let rect = rect.map(|v| v * *self.zoom);
-        self.window.strip = Some(rect);
-        let id = self.window.id.clone();
-        OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.strip = Some(rect)));
-    }
-
-    /// `poll`: twice a second at most, reads where the window is and saves it when it moved
-    /// (written behind, coalesced), so a restart, an update or a crash reopens it there too.
-    pub(crate) fn poll_window(&mut self) {
-        self.poll_tear();
-        if self.window.strip.is_some() && self.tab_layout() == crate::layout_state::TabLayout::Inbox {
-            // The inbox has no strip to drop a tab on.
-            self.window.strip = None;
-            let id = self.window.id.clone();
-            OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.strip = None));
-        }
-        if self.window.id.is_empty() || !self.persists() || (*self.clock - self.window.read_at.get()).abs() < 0.5 {
-            return;
-        }
-        self.window.read_at.set(*self.clock);
-        let Some(frame) = self.window_frame() else { return };
-        if self.window.saved != Some(frame) {
-            self.window.saved = Some(frame);
-            store::save_frame(&self.window.id, frame);
-        }
-    }
-
-    /// Reads where the window is (`placement`); the frame to save, unless it's minimized.
-    fn window_frame(&mut self) -> Option<store::Frame> {
-        let p = handle(&self.window.id)?.placement()?;
-        self.set_browser_window_minimized(p.minimized);
-        if crate::plugin_host::services::app_meta::step_visibility(
-            self,
-            crate::plugin_host::services::app_meta::VisibilityEvent::Minimized(p.minimized),
-        ) {
-            crate::plugin_host::bump();
-        }
-        let (next, frame) = self.window.placement.step(p);
-        if self.window.placement != next {
-            self.window.placement = next;
-        }
-        frame
-    }
-
-    /// The window is closing. Unless it's the last one open or the app is quitting
-    /// (`rune::quitting`: macOS Quit, the end of a Windows session), it's forgotten, files and
-    /// all (Desktop's `registry.closed`); otherwise it opens again next launch where it was.
-    pub(crate) fn window_closed(&mut self) {
-        let id = self.window.id.clone();
-        if id.is_empty() {
-            return;
-        }
-        self.window.focused = false;
-        set_focused(&id, false);
-        let frame = self.window_frame();
-        if !self.persists() {
-            OPEN.with(|o| o.borrow_mut().retain(|w| w.id != id));
-            crate::plugin_host::on_host_window_closed(host_window_count());
-            return;
-        }
-        if self.window.is_settings() {
-            let _ = life(&id, life::LifeEvent::Closing { keep: true });
-            life(&id, life::LifeEvent::Closed);
-            if let Some(frame) = frame.or(self.window.saved) {
-                store::save_frame(&id, frame);
-            }
-            return;
-        }
-        let last = OPEN.with(|o| !o.borrow().iter().any(|w| w.id != id && w.life.saved()));
-        // A window closed while others stay is kept, to open again (`reopen`).
-        if !last && !rune::quitting() {
-            // Where it was: as it closed, or (closed minimized) as it last settled.
-            self.keep_closed_window(frame.or(self.window.saved));
-        }
-        let effect = life(&id, life::LifeEvent::Closing { keep: rune::quitting() || last });
-        life(&id, life::LifeEvent::Closed);
-        if last {
-            close_settings_window();
-        }
-        crate::plugin_host::on_host_window_closed(host_window_count());
-        if effect != life::LifeEffect::Keep {
-            return;
-        }
-        if let Some(frame) = frame {
-            store::save_frame(&id, frame);
-        }
-    }
-
-    /// The app starts to quit (`App::on_quit`, in every open window): the open windows' ids,
-    /// this window's frame and everything it keeps go out now, so a quit, an update's restart or
-    /// a Windows logoff opens every window again where it was.
-    pub(crate) fn window_quitting(&mut self) {
-        if self.window.id.is_empty() || !self.persists() {
-            return;
-        }
-        if !self.window.is_settings() {
-            store::save_ids(&saved_ids());
-        }
-        if let Some(frame) = self.window_frame() {
-            self.window.saved = Some(frame);
-            store::save_frame(&self.window.id, frame);
-        }
+        let zoom = self.effective_zoom();
+        self.set_window_strip(Some(rect.map(|v| v * zoom)));
     }
 }

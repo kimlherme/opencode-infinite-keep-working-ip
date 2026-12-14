@@ -51,15 +51,36 @@ impl BrowserHost {
         self.prefetch.network_changed();
     }
 
+    /// A transient fault (the engine crashed, hung or ran out of memory) must not brick page
+    /// commands: spawn one fresh engine the first time a command meets it, so the tabs the last
+    /// one had open again in it. Permanent faults (nothing published, a damaged install, an OS
+    /// that refused to start it) are left to the person, and a respawn that dies before it is
+    /// `Ready` spends the guard for a minute, so a crash loop surfaces its fault instead of
+    /// spawning on every command.
+    ///
+    /// Call this only where a command starts, never mid-command: a respawn during a command would
+    /// reopen its tab underneath it.
+    pub fn recover_transient_fault(&mut self) -> bool {
+        let EngineStatus::Failed(failure) = self.status() else {
+            return false;
+        };
+        if !failure.fault.is_transient() || !self.fault_recovery.admit(rune::time::Instant::now()) {
+            return false;
+        }
+        rune::marks::mark("browser.engine.recover");
+        self.start_install();
+        true
+    }
+
     /// Starts (or retries) the engine: connects to this app's running one, starts the installed
     /// one, or downloads it first (a download already running goes on at full speed instead).
     /// Queued tabs open once it's ready (`poll`).
     pub fn start_install(&mut self) {
         // One that stopped answering is ended: its pages open again in a new one.
         let end_hung = self.shared.lock().unwrap_or_else(PoisonError::into_inner).step(EngineEvent::EndHung);
-        if let EngineEffect::EndHung { kill_pid, sock, outbox } = end_hung {
-            if let Some(pid) = kill_pid {
-                crate::transport::kill_pid(pid);
+        if let EngineEffect::EndHung { kill_sidecar, sock, outbox } = end_hung {
+            if let Some(sidecar) = kill_sidecar {
+                crate::transport::kill_sidecar(sidecar);
             }
             if let Some(tx) = outbox {
                 tx.send(crate::protocol::HostMsg::Shutdown).ok();
@@ -104,7 +125,7 @@ impl BrowserHost {
                     // Hold `shared` across `remove_file` so a concurrent `open_tab` cannot observe
                     // the disconnected state and connect to the shutting-down engine's socket.
                     let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let EngineEffect::Shutdown { outbox: Some(tx), sock: active_sock } = shared.step(EngineEvent::Unprepare) {
+                    if let EngineEffect::Shutdown { outbox: Some(tx), sock: active_sock, .. } = shared.step(EngineEvent::Unprepare) {
                         if let Some(sock) = active_sock.or(sock) {
                             std::fs::remove_file(sock).ok();
                         }
@@ -135,7 +156,12 @@ impl BrowserHost {
         {
             if self.mach.is_none() {
                 let tag = NEXT_RECEIVER_TAG.fetch_add(1, Ordering::Relaxed);
-                self.mach = MachReceiver::start(self.surfaces.clone(), tag).ok();
+                self.mach = MachReceiver::start_with_ack(
+                    self.surfaces.clone(),
+                    Some((self.shared.clone(), self.shared_probe.clone())),
+                    tag,
+                )
+                .ok();
             }
             self.mach.as_ref().map(|m| m.service_name.clone())
         }
@@ -171,9 +197,17 @@ impl BrowserHost {
     /// installed one, started, else a download that a page waits for.
     fn connect(&mut self, start: Start) {
         self.sync_has_tabs();
-        let EngineEffect::Generation(generation) = self.shared.lock().unwrap_or_else(PoisonError::into_inner).step(EngineEvent::BeginConnect) else {
+        let effect = {
+            let mut s = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            s.step(EngineEvent::BeginConnect)
+        };
+        let EngineEffect::Generation(generation) = effect else {
             return;
         };
+        self.cdp_responses.clear();
+        self.cdp_response_order.clear();
+        self.cancelled_cdp.clear();
+        self.clear_cdp_events();
         let mach_service = self.ensure_mach_receiver();
         let sock = match self.engine_socket() {
             Ok(path) => path,
@@ -201,8 +235,11 @@ impl BrowserHost {
             extension_args,
             profile_permissions: self.site_permissions.list().to_vec(),
             preview_chunk_budget: self.preview_chunk_budget.clone(),
+            software_frames: self.prefers_software_frames(),
+            cpu_pixels_mode: self.cpu_pixels_mode.clone(),
             #[cfg(target_os = "linux")]
             dmabuf_pools: self.dmabuf_pools.clone(),
+            cpu_slots: self.cpu_slots.clone(),
         };
         let prefetch = self.prefetch.clone();
         let spawned = std::thread::Builder::new().name("opencode-browser-connect".into()).spawn(move || {
@@ -216,18 +253,47 @@ impl BrowserHost {
                     link.profile.as_deref(),
                     &format!("gen={generation} attach-existing sock={}", sock.display()),
                 );
-                let _ = wire_stream(stream, mach_service, &link, ConnectOrigin::Reused);
+                let _ = wire_stream(stream, mach_service, &link, ConnectOrigin::Reused, None, None);
                 return;
             }
             let Some(profile) = profile else {
                 return link.set(EngineStatus::Failed(Fault::Dirs(installer::NO_DIRS).into()));
             };
-            let Some(engine) = installer::installed() else {
-                if start == Start::Only {
-                    return link.set(EngineStatus::NotInstalled);
+            // Acquire and hold the shared version lock before spawning so a concurrent cleaner
+            // cannot rename the selected folder; retry once if a cleaner just superseded it.
+            let mut attempt = 0;
+            let engine = loop {
+                let Some(candidate) = installer::installed() else {
+                    if start == Start::Only {
+                        return link.set(EngineStatus::NotInstalled);
+                    }
+                    // The launch's quiet download, when it runs, is the one this page joins.
+                    return prefetch.start(Mode::Urgent, &link.shared, link.waker.clone());
+                };
+                let Some(version) = candidate.version else {
+                    break candidate;
+                };
+                let Some(root) = installer::try_engines_root() else {
+                    return link.set(EngineStatus::Failed(Fault::Dirs(installer::NO_DIRS).into()));
+                };
+                match installer::pin_active_version(&root, version) {
+                    Ok(()) => break candidate,
+                    Err(_) if attempt == 0 => {
+                        attempt += 1;
+                    }
+                    Err(why) => {
+                        crate::engine_log::log(
+                            link.profile.as_deref(),
+                            &format!("gen={generation} pin-failed version={version}: {why}"),
+                        );
+                        if start == Start::Only {
+                            return link.set(EngineStatus::Installed);
+                        }
+                        return link.set(EngineStatus::Failed(
+                            Fault::Launch(format!("couldn't lock browser engine {version}: {why}")).into(),
+                        ));
+                    }
                 }
-                // The launch's quiet download, when it runs, is the one this page joins.
-                return prefetch.start(Mode::Urgent, &link.shared, link.waker.clone());
             };
             rune::marks::mark("browser.engine.spawn");
             spawn_and_attach(&engine, &sock, &profile, mach_service, &link);
@@ -246,6 +312,44 @@ impl BrowserHost {
                 status: EngineStatus::Failed(Fault::Launch("no thread to start it on".to_owned()).into()),
             });
         }
+    }
+}
+
+/// How long a respawn that died before `Ready` waits before one may be tried again.
+const RECOVERY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether the automatic respawn from a transient engine fault may run
+/// (`BrowserHost::recover_transient_fault`).
+///
+/// One automatic respawn per engine generation: an engine that reaches `Ready` arms it again, and
+/// a respawn that dies before `Ready` leaves it spent until `retry_at` (a minute), so a crash loop
+/// surfaces its fault instead of spawning again on the next command, and a transient cause that
+/// clears on its own heals without the person. Retry (`start_install` from the pane) is never gated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FaultRecovery {
+    /// No automatic respawn spent since an engine last reached `Ready`.
+    #[default]
+    Armed,
+    /// One automatic respawn was spent and its engine has not reached `Ready`; the next one may
+    /// run at `retry_at`.
+    Spent { retry_at: rune::time::Instant },
+}
+
+impl FaultRecovery {
+    /// Spends the guard for one respawn, or refuses while its engine is still unproven.
+    pub(crate) fn admit(&mut self, now: rune::time::Instant) -> bool {
+        match *self {
+            Self::Armed => {}
+            Self::Spent { retry_at } if now < retry_at => return false,
+            Self::Spent { .. } => {}
+        }
+        *self = Self::Spent { retry_at: now + RECOVERY_COOLDOWN };
+        true
+    }
+
+    /// The engine reached `Ready`: its next transient fault may respawn it at once.
+    pub(crate) fn ready(&mut self) {
+        *self = Self::Armed;
     }
 }
 

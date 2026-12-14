@@ -283,6 +283,13 @@ async fn connect_urnetwork(reuse: bool) -> Value {
         })
         .await
         .ok();
+        // The proxy this replaced was deleted on the way in, so the stored URL now points at
+        // nothing. Keeping it made `mode_live` answer "already active" and fed every request to a
+        // dead proxy until the mode was switched or a rotation forced a new one.
+        let mut cleared = load_saved();
+        cleared.urn_proxy.clear();
+        cleared.urn_client.clear();
+        save_saved(&cleared);
         return json!({ "ok": false, "message": "URnetwork proxy did not answer." });
     };
 

@@ -12,6 +12,18 @@ use super::search::{SEARCH_H, search_field};
 use super::state::{choose, choose_at, close, hover_row, left, moved, open_sub_at};
 use super::{CONTEXT_MIN_W, GAP, GROUP, GROUP_H, PRESS_ON_DOWN, PopupHost, SURFACE, focus, standard};
 
+/// Looks up a bundled desktop "Open in …" app mark; gated off `wasm32` (where desktop app
+/// launchers are unavailable) so `--gc-sections` drops `rune_theme_opencode::app_icons` (~75 KB).
+#[cfg(not(target_arch = "wasm32"))]
+fn named_app_icon(id: &str, dark: bool) -> Option<&'static rune::Icon> {
+    rune_theme_opencode::app_icons::named(id, dark)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn named_app_icon(_id: &str, _dark: bool) -> Option<&'static rune::Icon> {
+    None
+}
+
 /// The drawn menu and the scrim under it that dismisses it, for the window's top layer.
 pub fn view<S: PopupHost + 'static>(s: &S, p: &Pal) -> Vec<El> {
     let Some(shown) = &s.popup().shown else {
@@ -117,23 +129,28 @@ pub fn view<S: PopupHost + 'static>(s: &S, p: &Pal) -> Vec<El> {
     wrap_modal::<S>(over_modal, layer)
 }
 
-/// Wraps `layer` in a raised modal scope when another Rune modal is mounted beneath it, so the
-/// drawn menu, its submenus, and its outside-dismiss scrim stay above the modal in both paint
-/// order and Rune's active-modal hit/focus filter.
+/// Routes `layer` into the canonical `POPOVERS` overlay target under a raised modal scope when
+/// another Rune modal sits beneath it, so detached drawn menus, submenus, and outside-dismiss
+/// scrims stay above `.raise()`d dialogs in paint order, active-modal hit filtering, and
+/// `EscapeBand::POPOVER` dismissal precedence.
 fn wrap_modal<S: PopupHost + 'static>(over_modal: bool, layer: Vec<El>) -> Vec<El> {
     if !over_modal {
         return layer;
     }
+    let modal = el()
+        .key("popup-modal")
+        .role("none")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(rune::Transition::none())
+        .escape_band(rune::EscapeBand::POPOVER)
+        .modal_tx(false, |s: &mut S, tx: &mut Tx| close(s, None, focus::Reason::Keys, tx))
+        .children(layer)
+        .raise();
     vec![
-        el().key("popup-modal")
+        el().key("popup-modal-portal")
             .role("none")
             .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .transition(rune::Transition::none())
-            .modal_tx(false, |s: &mut S, tx: &mut Tx| close(s, None, focus::Reason::Keys, tx))
-            .children(layer)
-            .raise(),
+            .portal(crate::portal::POPOVERS, modal),
     ]
 }
 
@@ -184,7 +201,7 @@ fn build<S: PopupHost + 'static>(
     let item_look = menu.item_look();
     for (n, entry) in menu.entries.iter().enumerate() {
         match entry {
-            Entry::Item(i) if i.detail => list.other(detail_row(p, item_look, &row_key(&i.id), i), item_look.row_h),
+            Entry::Item(i) if i.detail => list.other(detail_row(p, item_look, &row_key(&i.id), i), item_look.row_h_for_pointer()),
             Entry::Item(i) => {
                 let o = Opt::new(row_key(&i.id), i.title.clone())
                     .role(if i.radio { "menuitemradio" } else { role })
@@ -195,24 +212,24 @@ fn build<S: PopupHost + 'static>(
                     .medium(i.medium);
                 let ink = if i.danger { p.danger } else { p.text };
                 // Menu items draw Desktop's `<Icon>` at its default `size="normal"` (16 pt, `icon.tsx:59`).
-                let o = match i.glyph {
+                let o = match &i.glyph {
                     Some(Glyph::Ink(g)) if menu.card => o.lead(icon(g, 16.0).color(p.icon_muted)),
                     Some(Glyph::Ink(g)) => o.lead(icon(g, 16.0).color(ink)),
-                    Some(Glyph::Weak(g)) => o.lead(icon(g, 14.0).color(crate::palette::token(p.dark, "icon-weak-base").unwrap_or(p.icon_faint))),
-                    Some(Glyph::App(id)) => match rune_theme_opencode::app_icons::named(id, p.dark) {
+                    Some(Glyph::Weak(g)) => o.lead(icon(*g, 14.0).color(crate::palette::token(p.dark, "icon-weak-base").unwrap_or(p.icon_faint))),
+                    Some(Glyph::App(id)) => match named_app_icon(id, p.dark) {
                         Some(g) => o.lead(icon(g, 16.0)),
-                        None => o.lead(el().size(16.0, 16.0)),
+                        None => o.lead(s.and_then(|host| host.app_icon(p, id)).unwrap_or_else(|| el().size(16.0, 16.0))),
                     },
-                    Some(Glyph::Slot(g)) => o.lead(row().size(16.0, 16.0).center().child(icon(g, 16.0).color(p.icon_muted))),
+                    Some(Glyph::Slot(g)) => o.lead(row().size(16.0, 16.0).center().child(icon(*g, 16.0).color(p.icon_muted))),
                     Some(Glyph::Status(ind)) => {
                         let mark = match s {
-                            Some(host) => host.status_indicator(p, ind),
-                            None => rows::status_mark(p, ind),
+                            Some(host) => host.status_indicator(p, *ind),
+                            None => rows::status_mark(p, *ind),
                         };
                         o.lead(row().size(16.0, 16.0).center().child(mark))
                     }
                     Some(Glyph::Swatch(light, dark)) => {
-                        let [fill, edge] = if p.dark { dark } else { light };
+                        let [fill, edge] = if p.dark { *dark } else { *light };
                         o.lead(el().size(10.0, 10.0).radius(2.0).fill(fill).box_shadow(Pal::ring_in(edge)).a11y_hidden())
                     }
                     None => o,
@@ -263,9 +280,11 @@ fn build<S: PopupHost + 'static>(
                     // margin: 0 -2px; background: var(--v2-border-border-base); transform: scaleY(0.5);`
                     rune::hairline(p.border).key(format!("popup-sep-{n}")).mx(-MENU.inset)
                 } else {
-                    col().key(format!("popup-sep-{n}")).py(2.0).mx(-MENU.inset).child(el().key("line").h(1.0).w_full().fill(p.border_muted))
+                    // Single-device-pixel hairline with 4 pt breathing room so an adjacent hovered
+                    // row's pill never visually doubles against a thick 1 pt bar.
+                    rune::hairline(p.border_muted).key(format!("popup-sep-{n}")).my(4.0).mx(-MENU.inset)
                 };
-                list.other(line, if menu.card { 1.0 } else { 5.0 });
+                list.other(line, if menu.card { 1.0 } else { 9.0 });
             }
             Entry::Group(title) => {
                 let label = row()
@@ -288,7 +307,11 @@ fn build<S: PopupHost + 'static>(
                     .disabled(!sub.enabled)
                     .middle_split(sub.split_at)
                     .trailing(icon(&CHEVRON, 16.0).key("chevron").color(p.icon_muted).mirror_in_rtl());
-                let o = match sub.glyph.and_then(Glyph::mono) {
+                let o = match &sub.note {
+                    Some(note) => o.after(el().grow(1.0)).after(text(note.clone()).font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04)).color(p.muted)),
+                    None => o,
+                };
+                let o = match sub.glyph.as_ref().and_then(Glyph::mono) {
                     Some(g) => o.lead(icon(g, 16.0).color(p.icon_muted)),
                     None => o,
                 };
@@ -332,13 +355,13 @@ fn build<S: PopupHost + 'static>(
         }
         None => surface,
     };
-    let surface = surface.child(list.build(&name("popup-scroll", "popup-sub-scroll"), menu.max_h));
+    let surface = surface.child(list.build(&name("popup-scroll", "popup-sub-scroll"), menu.max_h.resolve()));
     if !nested && let Some(host) = s {
         let extra = host.menu_footer(p, menu);
         if !extra.is_empty() {
             let mut foot = col().key("popup-menu-footer").w_full().px(MENU.inset).pb(MENU.inset).gap(MENU.row_gap);
             if !menu.entries.is_empty() {
-                foot = foot.child(col().key("popup-sep-footer").py(2.0).mx(-MENU.inset).child(el().key("line").h(1.0).w_full().fill(p.border_muted)));
+                foot = foot.child(rune::hairline(p.border_muted).key("popup-sep-footer").my(4.0).mx(-MENU.inset));
             }
             for (idx, item) in extra.into_iter().enumerate() {
                 foot = foot.child(col().key(format!("popup-footer-{idx}")).w_full().child(item));
@@ -366,7 +389,7 @@ fn scrim<S: PopupHost + 'static>(hover_passes: bool) -> El {
         .w_full()
         .h_full()
         .focusable(false)
-        .on_press_tx(|s: &mut S, tx: &mut Tx| {
+        .on_press(|s: &mut S, tx: &mut Tx| {
             popover::motion::closing(s.knobs(), tx);
             close(s, None, focus::Reason::Outside, tx);
         })

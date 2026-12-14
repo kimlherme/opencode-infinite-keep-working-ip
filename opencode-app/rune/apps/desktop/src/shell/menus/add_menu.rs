@@ -5,8 +5,10 @@
 //! A `/name` the server knows sends its arguments to `POST …/command`; shell mode sends the
 //! composer's text to `POST …/shell` and can't wait in the queue.
 
+use std::collections::VecDeque;
+
 use opencode_ui::focus::FocusExt;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
 use rune_theme_opencode::icons as ic;
@@ -24,17 +26,25 @@ use opencode_i18n::t;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Attach,
+    Secret,
     Commands,
     Context,
     Shell,
 }
 
 impl Item {
-    pub const ALL: [Item; 4] = [Item::Attach, Item::Commands, Item::Context, Item::Shell];
+    fn visible(env_secrets: bool) -> Vec<Item> {
+        if env_secrets {
+            vec![Item::Attach, Item::Secret, Item::Commands, Item::Context, Item::Shell]
+        } else {
+            vec![Item::Attach, Item::Commands, Item::Context, Item::Shell]
+        }
+    }
 
     fn key(self) -> &'static str {
         match self {
             Item::Attach => "attach",
+            Item::Secret => "secret",
             Item::Commands => "commands",
             Item::Context => "context",
             Item::Shell => "shell",
@@ -44,6 +54,7 @@ impl Item {
     fn label(self) -> &'static str {
         match self {
             Item::Attach => t!("ui.promptInput.attachments"),
+            Item::Secret => t!("settings.secrets.action.add"),
             Item::Commands => t!("ui.promptInput.commands"),
             Item::Context => t!("ui.promptInput.context"),
             Item::Shell => t!("ui.promptInput.shell"),
@@ -53,6 +64,7 @@ impl Item {
     fn keycaps(self) -> Vec<String> {
         match self {
             Item::Attach => crate::keymap::Bind::Attach.keycaps(),
+            Item::Secret => Vec::new(),
             Item::Commands => vec!["/".into()],
             Item::Context => vec!["@".into()],
             Item::Shell => vec!["!".into()],
@@ -94,7 +106,7 @@ pub enum MenuEffect {
     FocusTrigger { ring: bool },
 }
 
-pub fn step_menu(menu: &mut Menu, event: MenuEvent) -> Option<MenuEffect> {
+pub fn step_menu(menu: &mut Menu, items: &[Item], event: MenuEvent) -> Option<MenuEffect> {
     match (*menu, event) {
         (Menu::Closed, MenuEvent::Opened { keyboard }) => {
             *menu = Menu::Open { active: None, keyboard };
@@ -104,10 +116,10 @@ pub fn step_menu(menu: &mut Menu, event: MenuEvent) -> Option<MenuEffect> {
             *menu = Menu::Open { active: Some(item), keyboard };
             None
         }
-        (Menu::Open { active, keyboard }, MenuEvent::Step(d)) => {
-            let n = Item::ALL.len() as i64;
-            let at = active.and_then(|i| Item::ALL.iter().position(|x| *x == i)).map_or(if d > 0 { -1 } else { 0 }, |p| p as i64);
-            *menu = Menu::Open { active: Some(Item::ALL[(at + d).rem_euclid(n) as usize]), keyboard };
+        (Menu::Open { active, keyboard }, MenuEvent::Step(d)) if !items.is_empty() => {
+            let n = items.len() as i64;
+            let at = active.and_then(|i| items.iter().position(|x| *x == i)).map_or(if d > 0 { -1 } else { 0 }, |p| p as i64);
+            *menu = Menu::Open { active: Some(items[(at + d).rem_euclid(n) as usize]), keyboard };
             None
         }
         (Menu::Open { keyboard, .. }, MenuEvent::Closed(why)) => {
@@ -118,13 +130,29 @@ pub fn step_menu(menu: &mut Menu, event: MenuEvent) -> Option<MenuEffect> {
     }
 }
 
+/// In-flight `/command` or `!shell` submission held until the server confirms (`PromptAccepted`)
+/// or refuses (`SendFailed`), so submitted inline attachments never leak into subsequent prompts
+/// and auth/network failures restore draft text, shell mode, and attachments cleanly.
+struct PendingExec {
+    server: opencode_kit::servers::ServerKey,
+    target: String,
+    draft: crate::prompt_history::Entry,
+    files: Vec<opencode_kit::model::Attachment>,
+    shell: bool,
+}
+
+const MAX_PENDING_EXEC: usize = 32;
+
 #[derive(Default)]
 pub struct AddMenu {
     pub menu: Menu,
     /// The open draft's mode: prompts or shell commands (see [`mode`]).
     pub mode: Mode,
-    /// The other drafts' shell modes, by draft key: Desktop keeps the mode in each draft.
-    parked: HashMap<String, Mode>,
+    /// The other drafts' shell modes, by draft key: Desktop keeps the mode in each draft. Draft
+    /// keys are the app's own ids, so Fx.
+    parked: FxHashMap<String, Mode>,
+    /// Bounded FIFO queue of unconfirmed `/command` and `!shell` writes by request message ID.
+    pending_exec: VecDeque<(String, PendingExec)>,
     pub slash: Slash,
 }
 
@@ -165,6 +193,24 @@ impl AddMenu {
         let next = to.and_then(|k| self.parked.remove(k)).unwrap_or_default();
         mode::step(&mut self.mode, Event::Synced(next));
     }
+
+    /// Approximate heap bytes retained by parked draft shell modes (`Slash`'s internal command
+    /// slots and projection buffers live inside `features/composer-input`).
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        let mut total = self
+            .parked
+            .capacity()
+            .saturating_mul(size_of::<String>() + size_of::<Mode>() + 1);
+        for key in self.parked.keys() {
+            total = total.saturating_add(key.capacity());
+        }
+        total = total.saturating_add(
+            self.pending_exec
+                .capacity()
+                .saturating_mul(size_of::<(String, PendingExec)>()),
+        );
+        total
+    }
 }
 
 impl App {
@@ -178,7 +224,8 @@ impl App {
     }
 
     pub fn add_menu(&mut self, event: MenuEvent, tx: &mut Tx) {
-        if let Some(MenuEffect::FocusTrigger { ring }) = step_menu(&mut self.kernel.slots.get_mut(&ADD_MENU).menu, event) {
+        let items = Item::visible(crate::session::meta::flags::env_secrets_for_composer(self));
+        if let Some(MenuEffect::FocusTrigger { ring }) = step_menu(&mut self.kernel.slots.get_mut(&ADD_MENU).menu, &items, event) {
             self.composer.focused = false;
             tx.focus("add", ring);
         }
@@ -201,6 +248,7 @@ impl App {
         self.close_add_menu(Close::Picked, tx);
         match item {
             Item::Attach => self.pick_attachment(tx),
+            Item::Secret => crate::session::composer::secrets::open_add(self, "", tx),
             Item::Commands => self.open_commands(tx),
             Item::Context => self.open_context(tx),
             Item::Shell => {
@@ -288,9 +336,31 @@ impl App {
         true
     }
 
+    fn push_pending_exec(&mut self, req_id: String, entry: PendingExec) {
+        let pending = &mut self.kernel.slots.get_mut(&ADD_MENU).pending_exec;
+        if let Some(pos) = pending.iter().position(|(id, _)| id == &req_id) {
+            pending.remove(pos);
+        }
+        while pending.len() >= MAX_PENDING_EXEC {
+            pending.pop_front();
+        }
+        pending.push_back((req_id, entry));
+    }
+
+    fn take_pending_exec(&mut self, id: &str) -> Option<PendingExec> {
+        let pending = &mut self.kernel.slots.get_mut(&ADD_MENU).pending_exec;
+        let pos = pending.iter().position(|(req_id, _)| req_id == id)?;
+        pending.remove(pos).map(|(_, entry)| entry)
+    }
+
     /// Runs a `/command` prompt: in the open session (steered or queued while it works, by
-    /// the server), or in a new one from a draft.
+    /// the server), or in a new one from a draft. Moves inline attachments into [`PendingExec`]
+    /// immediately on send so they never leak into subsequent prompts and restore cleanly if the
+    /// server rejects or fails the command.
     pub fn send_command(&mut self, mut prompt: Prompt, alternate: bool, tx: &mut Tx) {
+        let req_id = prompt.id.get_or_insert_with(opencode_kit::client::message_id).clone();
+        let target = crate::restore::draft_key(&self.route).unwrap_or_default();
+        let draft = crate::prompt_history::Entry::of(&self.composer);
         match (*self.route).clone() {
             Route::Session { .. } if matches!(*self.source, Source::Fixture) => {
                 crate::status_toast::say(self, t!("rune.composer.commandsNeedServer"), t!("rune.composer.needServer.description"));
@@ -302,7 +372,7 @@ impl App {
                     prompt.delivery = Some(if queue { Delivery::Queue } else { Delivery::Steer });
                 }
                 let switched = (prompt.delivery != Some(Delivery::Queue)).then(|| prompt.model.clone()).flatten();
-                let staged = self.session(&id).and_then(|i| i.revert.as_ref()).is_some();
+                let staged = self.session(&id).is_some_and(opencode_kit::model::SessionInfo::has_revert);
                 let w = if staged {
                     Write::SendFromRevert { session: id.clone(), prompt }
                 } else {
@@ -329,12 +399,27 @@ impl App {
                 return;
             }
         }
-        tx.instant();
+        if session_view::TimelineHost::smooth_timeline(self) {
+            tx.animated();
+            tx.motion(opencode_ui::roll::SLIDE);
+            tx.follow_edge();
+        } else {
+            tx.instant();
+        }
         self.composer.clear();
-        self.composer_ext.attach.files.clear();
+        let files = std::mem::take(&mut self.composer_ext.attach.files);
+        if self.fixture_run.stage.is_some() {
+            if !target.is_empty() {
+                self.cancel_pending_draft_blobs(&target);
+            }
+        } else {
+            let server = crate::servers::runtime::active(self).clone();
+            self.push_pending_exec(req_id, PendingExec { server, target, draft, files, shell: false });
+        }
     }
 
-    /// Sends shell mode's command: now, in the open session, never queued.
+    /// Sends shell mode's command: now, in the open session, never queued. Holds the shell draft
+    /// in [`PendingExec`] until server confirmation so auth/network failures restore it cleanly.
     pub fn submit_shell(&mut self, alternate: bool, tx: &mut Tx) {
         let command = self.composer.text.trim().to_owned();
         if command.is_empty() {
@@ -352,12 +437,85 @@ impl App {
             crate::status_toast::say(self, t!("rune.composer.shell.needsServer"), t!("rune.composer.needServer.description"));
             return;
         }
-        let w = Write::Shell { session: id, id: Some(opencode_kit::client::message_id()), command };
+        let req_id = opencode_kit::client::message_id();
+        let draft = crate::prompt_history::Entry::of(&self.composer);
+        let target = id.clone();
+        let w = Write::Shell { session: id, id: Some(req_id.clone()), command };
         if self.write(w) {
-            tx.instant();
+            if session_view::TimelineHost::smooth_timeline(self) {
+                tx.animated();
+                tx.motion(opencode_ui::roll::SLIDE);
+                tx.follow_edge();
+            } else {
+                tx.instant();
+            }
+            if self.fixture_run.stage.is_none() {
+                let server = crate::servers::runtime::active(self).clone();
+                self.push_pending_exec(req_id, PendingExec { server, target, draft, files: Vec::new(), shell: true });
+            }
             self.composer.clear();
             self.exit_shell();
         }
+    }
+
+    /// Server confirmed an in-flight `/command` or `!shell` request: settle and drop its
+    /// [`PendingExec`] snapshot without touching any newly staged composer files or blobs.
+    pub(crate) fn confirm_pending_exec(&mut self, id: &str) -> bool {
+        self.take_pending_exec(id).is_some()
+    }
+
+    /// Server refused or failed an in-flight `/command` or `!shell` request: restore draft text,
+    /// shell mode, and inline attachments ONLY to the owning draft when it is still empty; if the
+    /// user has already started a new draft, leave it untouched and keep the failed entry in
+    /// prompt recall history so it remains accessible.
+    pub(crate) fn fail_pending_exec(&mut self, id: &str, error: &opencode_kit::wire_error::WireError) -> bool {
+        let Some(exec) = self.take_pending_exec(id) else {
+            return false;
+        };
+        crate::status_toast::from_wire(self, error.clone());
+        if exec.server != *crate::servers::runtime::active(self) || exec.target.is_empty() {
+            return true;
+        }
+        let mut restored = false;
+        if self.composer_holds(&exec.target) {
+            let composer_empty = self.composer.text.is_empty()
+                && !self.composer_ext.attach.any()
+                && !self.has_any_draft_blobs()
+                && !self.kernel.slots.get(&crate::quote::QUOTE).any();
+            if composer_empty {
+                if exec.shell {
+                    self.composer_mode(Event::Shell);
+                }
+                let caret = exec.draft.text.len();
+                exec.draft.put(&mut self.composer, caret);
+                for file in exec.files {
+                    self.composer_ext.attach.add(file);
+                }
+                restored = true;
+            }
+        } else if self.capture_draft(&exec.target).is_empty() {
+            if exec.shell {
+                self.kernel.slots.get_mut(&ADD_MENU).park(exec.target.clone(), Mode::Shell);
+            }
+            let caret = exec.draft.text.len();
+            self.apply_draft(
+                &exec.target,
+                crate::rewind::SavedDraft {
+                    entry: exec.draft.clone(),
+                    caret,
+                    files: exec.files,
+                    dehydrated: Vec::new(),
+                    paths: Vec::new(),
+                    context: Vec::new(),
+                    quotes: Vec::new(),
+                },
+            );
+            restored = true;
+        }
+        if restored {
+            self.kernel.slots.get_mut(&crate::prompt_history::PROMPTS).remove(&exec.draft, exec.shell);
+        }
+        true
     }
 }
 
@@ -380,7 +538,7 @@ pub fn trigger(s: &App, p: &Pal) -> El {
         .focus_inset(p)
         .hover_motion(session_view::style::INSTANT, session_view::style::INSTANT)
         .child(icon(&ic::PLUS, 16.0).color(if open { p.icon } else { p.icon_muted }))
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             if s.kernel.slots.get(&ADD_MENU).open() { s.close_add_menu(Close::Outside, tx) } else { s.open_add_menu(tx) }
             crate::popover::motion::toggled(&s.diag.knobs, tx, s.kernel.slots.get(&ADD_MENU).open());
         });
@@ -432,7 +590,7 @@ pub fn exit_shell_button(p: &Pal, wide: bool) -> El {
         // It shows and goes at once with all it holds, as Desktop's `<Show>` does.
         .transition(rune::Transition::none())
         .instant_changes()
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             s.exit_shell();
             if crate::auto_focus_composer(tx) {
                 s.composer.focused = true;
@@ -464,10 +622,11 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
         // What it holds comes in with it, not on fades of its own.
         .instant_changes()
         .on_press(|_: &mut App| {});
-    for item in Item::ALL {
+    for item in Item::visible(crate::session::meta::flags::env_secrets_for_composer(s)) {
         if item == Item::Commands {
-            // `menu-v2-separator`: edge to edge, through the menu's 2 pt inset.
-            menu = menu.child(el().key("add-separator").h(1.0).mt(2.0).mb(2.0).ml(-2.0).mr(-2.0).fill(p.border_muted));
+            // Edge-to-edge hairline through the menu's 2 pt inset with 4 pt vertical breathing room
+            // so a hovered neighbor row does not visually double against a 1 pt bar.
+            menu = menu.child(rune::hairline(p.border_muted).key("add-separator").my(4.0).mx(-2.0));
         }
         let active = s.kernel.slots.get(&ADD_MENU).active() == Some(item);
         menu = menu.child(
@@ -490,12 +649,15 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
                         s.add_menu(MenuEvent::Lit(item), tx);
                     }
                 })
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| s.choose_add(item, tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| s.choose_add(item, tx))
                 .child(text(item.label()).font(UI).color(p.text))
                 .child(spacer())
-                .child({
-                    let tone = if active { opencode_ui::keycap::Tone::Selected } else { opencode_ui::keycap::Tone::Row };
-                    opencode_ui::keycap::chord(p, item.keycaps(), opencode_ui::keycap::Size::Md, tone).key("shortcut")
+                .children({
+                    let caps = item.keycaps();
+                    (!caps.is_empty()).then(|| {
+                        let tone = if active { opencode_ui::keycap::Tone::Selected } else { opencode_ui::keycap::Tone::Row };
+                        opencode_ui::keycap::chord(p, caps, opencode_ui::keycap::Size::Md, tone).key("shortcut")
+                    })
                 }),
         );
     }
@@ -505,7 +667,7 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
         .w_full()
         .h_full()
         .focusable(false)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             tx.instant();
             s.close_add_menu(Close::Outside, tx);
         });

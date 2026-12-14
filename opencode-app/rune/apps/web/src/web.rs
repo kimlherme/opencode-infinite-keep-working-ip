@@ -4,21 +4,120 @@
 //! shared link never traps the module. The page (index.html) takes a password out of its address
 //! before it loads this, and hands it to [`start`].
 
+use std::cell::Cell;
+
 use opencode_desktop::{App, web_api};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::wasm_bindgen};
 
-use crate::browser_history;
+use crate::{browser_history, icons};
 
-#[wasm_bindgen(inline_js = "export function initialPointer() {\n  const hoverNone = matchMedia('(hover: none)').matches;\n  const coarse = matchMedia('(pointer: coarse)').matches;\n  return (hoverNone ? 1 : 0) | (hoverNone && coarse ? 2 : 0);\n}\nexport function initialCpuCanvasOnly() {\n  return !(globalThis.navigator && 'gpu' in globalThis.navigator) || globalThis.RUNE_CPU_FIRST === 'only';\n}\nexport function watchPermanentCpuCanvas(onPermanent) {\n  if (typeof PerformanceObserver === 'undefined') return;\n  const marks = new Set(['web.gpu.failed', 'web.handover.failed', 'web.gpu.lost']);\n  const obs = new PerformanceObserver(list => {\n    for (const entry of list.getEntries()) {\n      if (marks.has(entry.name)) {\n        obs.disconnect();\n        onPermanent();\n        return;\n      }\n    }\n  });\n  try { obs.observe({ type: 'mark', buffered: true }); } catch {}\n}\nexport function watchKeyboardDismiss(onDismiss) {\n  let touchDown = 0;\n  window.addEventListener('touchstart', () => { touchDown++; }, { passive: true, capture: true });\n  const end = () => { touchDown = Math.max(0, touchDown - 1); };\n  window.addEventListener('touchend', end, { passive: true, capture: true });\n  window.addEventListener('touchcancel', end, { passive: true, capture: true });\n  window.addEventListener('focusout', ev => {\n    const tag = ev.target?.tagName;\n    if (tag !== 'TEXTAREA' && tag !== 'INPUT') return;\n    queueMicrotask(() => {\n      if (touchDown > 0) return;\n      const a = document.activeElement?.tagName;\n      if (a === 'TEXTAREA' || a === 'INPUT') return;\n      onDismiss();\n    });\n  });\n}\n")]
+#[wasm_bindgen(inline_js = "export function initialPointer() {\n  const hoverNone = matchMedia('(hover: none)').matches;\n  const coarse = matchMedia('(pointer: coarse)').matches;\n  return (hoverNone ? 1 : 0) | (hoverNone && coarse ? 2 : 0);\n}\nexport function initialCpuCanvasOnly() {\n  return !(globalThis.navigator && 'gpu' in globalThis.navigator) || globalThis.RUNE_CPU_FIRST === 'only';\n}\nexport function watchPermanentCpuCanvas(onChange) {\n  const permanentMarks = new Set(['web.gpu.failed', 'web.handover.failed']);\n  let settled = false;\n  let obs = null;\n  const finishPermanent = () => {\n    if (settled) return;\n    settled = true;\n    obs?.disconnect();\n    window.removeEventListener('runegpufallback', onFallback);\n    onChange(true);\n  };\n  const onFallback = () => finishPermanent();\n  window.addEventListener('runegpufallback', onFallback);\n  if (typeof PerformanceObserver !== 'undefined') {\n    obs = new PerformanceObserver(list => {\n      for (const entry of list.getEntries()) {\n        if (settled) return;\n        if (permanentMarks.has(entry.name)) {\n          finishPermanent();\n          return;\n        }\n        if (entry.name === 'web.gpu.lost') {\n          onChange(true);\n        } else if (entry.name === 'web.gpu.restored') {\n          onChange(false);\n        }\n      }\n    });\n    try { obs.observe({ type: 'mark', buffered: true }); } catch {}\n  }\n}\nexport function watchKeyboardDismiss(onDismiss) {\n  let touchDown = 0;\n  window.addEventListener('touchstart', () => { touchDown++; }, { passive: true, capture: true });\n  const end = () => { touchDown = Math.max(0, touchDown - 1); };\n  window.addEventListener('touchend', end, { passive: true, capture: true });\n  window.addEventListener('touchcancel', end, { passive: true, capture: true });\n  window.addEventListener('focusout', ev => {\n    const tag = ev.target?.tagName;\n    if (tag !== 'TEXTAREA' && tag !== 'INPUT') return;\n    queueMicrotask(() => {\n      if (touchDown > 0) return;\n      const a = document.activeElement?.tagName;\n      if (a === 'TEXTAREA' || a === 'INPUT') return;\n      onDismiss();\n    });\n  });\n}\nexport function watchDevicePixelRatio(onChange) {\n  const read = () => {\n    const dpr = window.devicePixelRatio;\n    return typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0 ? dpr : 0;\n  };\n  let last = read();\n  let media = null;\n  const watch = () => {\n    media?.removeEventListener('change', onMediaChange);\n    media = null;\n    if (last <= 0 || typeof matchMedia !== 'function') return;\n    let m = matchMedia(`(resolution: ${last}dppx)`);\n    if (!m.matches) {\n      const wk = matchMedia(`(-webkit-device-pixel-ratio: ${last})`);\n      if (wk.matches) m = wk;\n    }\n    media = m;\n    media.addEventListener('change', onMediaChange, { once: true });\n  };\n  const onMediaChange = () => {\n    const next = read();\n    if (next === last) { watch(); return; }\n    last = next;\n    watch();\n    if (next > 0) onChange(next);\n  };\n  const onResize = () => {\n    const next = read();\n    if (next === last) return;\n    last = next;\n    watch();\n    if (next > 0) onChange(next);\n  };\n  watch();\n  window.addEventListener('resize', onResize, { passive: true });\n  window.visualViewport?.addEventListener('resize', onResize, { passive: true });\n}\n")]
 extern "C" {
     #[wasm_bindgen(js_name = initialPointer)]
     fn initial_pointer() -> u32;
     #[wasm_bindgen(js_name = initialCpuCanvasOnly)]
     fn initial_cpu_canvas_only() -> bool;
     #[wasm_bindgen(js_name = watchPermanentCpuCanvas)]
-    fn watch_permanent_cpu_canvas(on_permanent: &js_sys::Function);
+    fn watch_permanent_cpu_canvas(on_change: &js_sys::Function);
     #[wasm_bindgen(js_name = watchKeyboardDismiss)]
     fn watch_keyboard_dismiss(on_dismiss: &js_sys::Function);
+    #[wasm_bindgen(js_name = watchDevicePixelRatio)]
+    fn watch_device_pixel_ratio(on_change: &js_sys::Function);
+}
+
+thread_local! {
+    /// Cached `window.devicePixelRatio`, initialized once at boot and updated by resize / DPR
+    /// media-query listeners so `poll` never crosses JS FFI on every frame.
+    static CACHED_DPR: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "playground")]
+mod preview {
+    use std::cell::Cell;
+
+    use opencode_desktop::web_api;
+
+    /// Validated initial preview target for the opt-in static browser playground.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Target {
+        /// Default built-in live streaming session fixture (`/`, `?scene=streaming`, or any
+        /// unknown selector so shared/stale links stay safely in preview).
+        StreamingSession,
+        /// Interactive storybook opened once on `Composer/Composer` (`?story=Composer/Composer`).
+        ComposerStory,
+    }
+
+    /// Explicit one-shot launch state machine for opening the requested interactive story once
+    /// after the fixture world mounts.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum LaunchState {
+        PendingStory,
+        Active,
+    }
+
+    pub(crate) enum LaunchEvent {
+        Ready,
+    }
+
+    pub(crate) enum LaunchEffect {
+        None,
+        OpenPlayground,
+    }
+
+    pub(crate) fn step(state: &mut LaunchState, event: LaunchEvent) -> LaunchEffect {
+        match (*state, event) {
+            (LaunchState::PendingStory, LaunchEvent::Ready) => {
+                *state = LaunchState::Active;
+                LaunchEffect::OpenPlayground
+            }
+            (LaunchState::Active, LaunchEvent::Ready) => LaunchEffect::None,
+        }
+    }
+
+    thread_local! {
+        static STATE: Cell<LaunchState> = const { Cell::new(LaunchState::Active) };
+    }
+
+    pub(crate) fn parse_target() -> Target {
+        let Some(search) = web_sys::window().and_then(|w| w.location().search().ok()) else {
+            return Target::StreamingSession;
+        };
+        let Ok(params) = web_sys::UrlSearchParams::new_with_str(&search) else {
+            return Target::StreamingSession;
+        };
+        match params.get("story") {
+            Some(story) if story == web_api::PREVIEW_STORY => Target::ComposerStory,
+            _ => Target::StreamingSession,
+        }
+    }
+
+    pub(crate) fn init(target: Target) {
+        STATE.set(match target {
+            Target::ComposerStory => LaunchState::PendingStory,
+            Target::StreamingSession => LaunchState::Active,
+        });
+    }
+
+    pub(crate) fn on_ready(tx: &mut rune::Tx) -> bool {
+        let mut state = STATE.get();
+        let effect = step(&mut state, LaunchEvent::Ready);
+        STATE.set(state);
+        match effect {
+            LaunchEffect::OpenPlayground => {
+                tx.open_playground();
+                true
+            }
+            LaunchEffect::None => false,
+        }
+    }
+}
+
+/// Build-mode marker inspected by `scripts/web-page.mjs` so `-SkipCargo` and `-NoBuild`
+/// cannot pair a default production wasm with a playground HTML shell or vice versa.
+#[cfg(feature = "playground")]
+#[wasm_bindgen]
+pub fn playground_mode() -> bool {
+    true
 }
 
 /// The page calls this once the module is in, with the server's password if it has one. A JSPI
@@ -34,50 +133,193 @@ pub fn start(password: Option<String>) {
     opencode_ui::style::set_permanent_cpu_canvas(cpu_only);
     // The dictionaries beside the page (`spell/`, scripts/web.ps1).
     rune::spell::set_web_dictionaries(&["en-US"]);
+    CACHED_DPR.set(device_scale());
     // The page's arguments first: the storage and the app's spec read them.
     let args = page_args();
-    rune::tooling::Args::parse_from(args.clone());
-    if let Some(password) = password.filter(|p| !p.is_empty()) {
-        let server = web_api::arg("--server").unwrap_or_else(|| opencode_kit::client::DEFAULT_SERVER.to_owned());
-        opencode_kit::local_service::remember_page_password(&server, &password);
-    }
-    // The app's state: the browser's storage, as the database is natively.
-    web_api::init_features();
-    web_api::storage_start();
-    // Start the reads before the first view. If they are already in, setup can connect here.
-    web_api::launch_defer();
-    web_api::launch_start_first_reads();
-    let app_spec = rune::AppSpec { families: web_api::launch_families(), poll: Some(poll), ..web_api::spec(web_api::new_app) };
-    let app = web_api::LATE_FONTS.iter().fold(web_api::rune_app(app_spec).args(args), |app, url| app.font_url_later(url));
-    let handle = app.handle();
-    let wake = web_api::launch_inbox_waker(handle.clone());
-    let i18n_wake = wake.clone();
-    opencode_i18n::on_loaded(move || i18n_wake());
-    browser_history::listen(handle.clone());
-    sync_keyboard_dismiss(handle.clone());
-    if !cpu_only {
-        sync_permanent_cpu_canvas(handle.clone());
-    }
-    flush_on_pagehide();
-    web_api::attach_perf(app, move || {
-        let mut s = web_api::new_app();
-        if let Some(dpr) = web_sys::window().map(|w| w.device_pixel_ratio() as f32).filter(|&v| v > 0.0) {
-            web_api::set_window_scale(&mut s, dpr);
-            opencode_ui::scroller::set_device_scale(web_api::view_scale(&s));
+    rune::tooling::set_extra_args(args.clone());
+    #[cfg(feature = "playground")]
+    {
+        let _ = password;
+        preview::init(preview::parse_target());
+        web_api::init_features();
+        let cpu_only = cpu_only || web_api::launch_cpu_only();
+        if cpu_only {
+            opencode_ui::style::set_permanent_cpu_canvas(true);
         }
-        web_api::set_inbox_wake(&mut s, wake);
-        s
-    }).on_ready(move |_| {
-        web_api::storage_presented();
-        handle.update_if(web_api::launch_ready);
-    })
-    .run();
+        // Zero-backend preview: leave storage strictly in-memory (no localStorage/IndexedDB open,
+        // no live discovery, no first reads, no pagehide flush).
+        let app_spec = rune::AppSpec {
+            families: web_api::launch_families(),
+            poll: Some(poll),
+            ..web_api::spec(web_api::new_preview_app)
+        };
+        let app = attach_fonts(web_api::rune_app(app_spec).args(args));
+        let handle = app.handle();
+        let wake = web_api::launch_inbox_waker(handle.clone());
+        let i18n_wake = wake.clone();
+        opencode_i18n::on_loaded(move || i18n_wake());
+        let syntax_handle = handle.clone();
+        rune_kit::syntax::set_web_waker(move || {
+            syntax_handle.update(|_, tx| tx.wake_after(std::time::Duration::ZERO));
+        });
+        let mermaid_handle = handle.clone();
+        rune_kit::mermaid::set_web_waker(move || {
+            mermaid_handle.update(|_, tx| tx.wake_after(std::time::Duration::ZERO));
+        });
+        browser_history::listen(handle.clone());
+        sync_device_scale(handle.clone());
+        sync_keyboard_dismiss(handle.clone());
+        if !cpu_only {
+            sync_permanent_cpu_canvas(handle.clone());
+        }
+        web_api::attach_perf(app, move || {
+            let mut s = web_api::new_preview_app();
+            if let Some(dpr) = CACHED_DPR.get() {
+                let _ = web_api::set_window_scale(&mut s, dpr);
+                opencode_ui::scroller::set_device_scale(web_api::view_scale(&s));
+            }
+            if let Some(width) = viewport_width() {
+                web_api::seed_narrow(&mut s, width);
+            }
+            web_api::set_inbox_wake(&mut s, wake);
+            s
+        })
+        .on_ready(move |_| {
+            handle.update_if(|s, tx| {
+                let ready = web_api::launch_ready(s, tx);
+                let opened = preview::on_ready(tx);
+                ready || opened
+            });
+            icons::start_lazy_load(handle.clone());
+        })
+        .on_rest(web_api::rest)
+        .on_active_trim(web_api::active_trim)
+        .run();
+    }
+    #[cfg(not(feature = "playground"))]
+    {
+        if let Some(password) = password.filter(|p| !p.is_empty()) {
+            let server = web_api::arg("--server").unwrap_or_else(|| opencode_kit::client::DEFAULT_SERVER.to_owned());
+            opencode_kit::local_service::remember_page_password(&server, &password);
+        }
+        // The app's state: the browser's storage, as the database is natively.
+        web_api::init_features();
+        web_api::storage_start();
+        let cpu_only = cpu_only || web_api::launch_cpu_only();
+        if cpu_only {
+            opencode_ui::style::set_permanent_cpu_canvas(true);
+        }
+        // Start the reads before the first view. If they are already in, setup can connect here.
+        web_api::launch_defer();
+        web_api::launch_start_first_reads();
+        let app_spec = rune::AppSpec { families: web_api::launch_families(), poll: Some(poll), ..web_api::spec(web_api::new_app) };
+        let app = attach_fonts(web_api::rune_app(app_spec).args(args));
+        let handle = app.handle();
+        let wake = web_api::launch_inbox_waker(handle.clone());
+        let i18n_wake = wake.clone();
+        opencode_i18n::on_loaded(move || i18n_wake());
+        let syntax_handle = handle.clone();
+        rune_kit::syntax::set_web_waker(move || {
+            syntax_handle.update(|_, tx| tx.wake_after(std::time::Duration::ZERO));
+        });
+        let mermaid_handle = handle.clone();
+        rune_kit::mermaid::set_web_waker(move || {
+            mermaid_handle.update(|_, tx| tx.wake_after(std::time::Duration::ZERO));
+        });
+        browser_history::listen(handle.clone());
+        sync_device_scale(handle.clone());
+        sync_keyboard_dismiss(handle.clone());
+        if !cpu_only {
+            sync_permanent_cpu_canvas(handle.clone());
+        }
+        flush_on_pagehide();
+        web_api::attach_perf(app, move || {
+            let mut s = web_api::new_app();
+            if let Some(dpr) = CACHED_DPR.get() {
+                let _ = web_api::set_window_scale(&mut s, dpr);
+                opencode_ui::scroller::set_device_scale(web_api::view_scale(&s));
+            }
+            if let Some(width) = viewport_width() {
+                web_api::seed_narrow(&mut s, width);
+            }
+            web_api::set_inbox_wake(&mut s, wake);
+            s
+        })
+        .on_ready(move |_| {
+            web_api::storage_presented();
+            handle.update_if(web_api::launch_ready);
+            icons::start_lazy_load(handle.clone());
+        })
+        .on_rest(web_api::rest)
+        .on_active_trim(web_api::active_trim)
+        .on_quit(|s, _| {
+            // Reversible, idempotent flush inside Rune's synchronous pagehide hook: lands
+            // debounced tabs, routes, drafts, and terminals without destructive server teardown
+            // or undo commits so BFCache hide/restore resumes cleanly.
+            s.poll_restore(true);
+            web_api::terminal_flush();
+            web_api::storage_flush(opencode_storage::FlushReason::Close, false);
+        })
+        .run();
+    }
+}
+
+/// Attaches pre-Frame-0 WOFF2 fonts (`EAGER_FONT_URLS`) and post-Frame-1 deferred fonts
+/// (`LATE_FONTS`, excluding optional on-demand `CommitMono` cuts).
+fn attach_fonts(app: rune::App<App>) -> rune::App<App> {
+    let app = web_api::EAGER_FONT_URLS
+        .iter()
+        .copied()
+        .fold(app, |app, url| app.font_url(url));
+    web_api::LATE_FONTS
+        .iter()
+        .copied()
+        .filter(|&url| !web_api::is_commit_mono_font(url))
+        .fold(app, |app, url| app.font_url_later(url))
+}
+
+/// The page's device pixel ratio, when the browser gives a usable one.
+fn device_scale() -> Option<f32> {
+    web_sys::window()
+        .map(|w| w.device_pixel_ratio() as f32)
+        .filter(|&v| v.is_finite() && v > 0.0)
+}
+
+/// The page's initial CSS viewport width (`window.innerWidth`), when the browser gives a usable one.
+fn viewport_width() -> Option<f32> {
+    web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|&v| v.is_finite() && v > 0.0)
+}
+
+/// Keeps `CACHED_DPR` and `App::window.scale` synced on resize, visual-viewport resize, and DPR
+/// media-query changes without crossing JS FFI on every `poll`.
+fn sync_device_scale(handle: rune::AppHandle<App>) {
+    let on_change = Closure::<dyn FnMut(f64)>::new(move |dpr: f64| {
+        let dpr = dpr as f32;
+        if !dpr.is_finite() || dpr <= 0.0 {
+            return;
+        }
+        CACHED_DPR.set(Some(dpr));
+        handle.update_if(move |s, _| {
+            if web_api::set_window_scale(s, dpr) {
+                opencode_ui::scroller::set_device_scale(web_api::view_scale(s));
+                true
+            } else {
+                false
+            }
+        });
+    });
+    watch_device_pixel_ratio(on_change.as_ref().unchecked_ref());
+    on_change.forget();
 }
 
 /// The app's poll, then the browser's history catching up with where it went.
 fn poll(s: &mut App, now: f64, tx: &mut rune::Tx) -> bool {
-    if let Some(dpr) = web_sys::window().map(|w| w.device_pixel_ratio() as f32).filter(|&v| v > 0.0) {
-        web_api::set_window_scale(s, dpr);
+    if let Some(dpr) = CACHED_DPR.get() {
+        let _ = web_api::set_window_scale(s, dpr);
     }
     let changed = web_api::poll(s, now, tx);
     browser_history::sync(s);
@@ -100,33 +342,45 @@ fn sync_keyboard_dismiss(handle: rune::AppHandle<App>) {
     on_dismiss.forget();
 }
 
-/// When WebGPU fails or loses the device (`web.gpu.failed`, `web.handover.failed`, `web.gpu.lost`),
-/// the page stays on `CpuCanvas` for good: switch `backdrop_blur` surfaces to their flat tint.
+/// Tracks WebGPU fallback and transient device-loss recovery: `web.gpu.lost` temporarily switches
+/// `backdrop_blur` surfaces to flat tint, `web.gpu.restored` re-enables GPU blur, and permanent
+/// failures (`web.gpu.failed`, `web.handover.failed`, `runegpufallback`) lock flat tint on.
 fn sync_permanent_cpu_canvas(handle: rune::AppHandle<App>) {
-    let on_permanent = Closure::<dyn FnMut()>::new(move || {
-        handle.update_if(|_, _| {
-            if opencode_ui::style::permanent_cpu_canvas() {
+    let on_change = Closure::<dyn FnMut(bool)>::new(move |permanent: bool| {
+        handle.update_if(move |_, _| {
+            if opencode_ui::style::permanent_cpu_canvas() == permanent {
                 return false;
             }
-            opencode_ui::style::set_permanent_cpu_canvas(true);
+            opencode_ui::style::set_permanent_cpu_canvas(permanent);
             true
         });
     });
-    watch_permanent_cpu_canvas(on_permanent.as_ref().unchecked_ref());
-    on_permanent.forget();
+    watch_permanent_cpu_canvas(on_change.as_ref().unchecked_ref());
+    on_change.forget();
 }
 
-/// Closing or reloading a browser tab never runs winit's `on_close`: land any queued terminal
-/// snapshot and write-behind state rows synchronously on `pagehide` so nothing in the 1 s / 250 ms
-/// buffers is lost.
+/// Flushes queued terminal snapshots and write-behind storage buffers synchronously on
+/// `pagehide` (covering early startup before `App::on_quit` mounts) and `visibilitychange` hides
+/// without queueing duplicate callbacks that would re-run after BFCache restore.
+#[cfg(not(feature = "playground"))]
 fn flush_on_pagehide() {
     let Some(window) = web_sys::window() else { return };
     let on_hide = Closure::<dyn FnMut()>::new(|| {
         web_api::terminal_flush();
         web_api::storage_flush(opencode_storage::FlushReason::Close, false);
     });
-    let _ = window.add_event_listener_with_callback("pagehide", on_hide.as_ref().unchecked_ref());
+    window.add_event_listener_with_callback("pagehide", on_hide.as_ref().unchecked_ref()).ok();
     on_hide.forget();
+    if let Some(doc) = window.document() {
+        let on_vis = Closure::<dyn FnMut()>::new(|| {
+            if web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden()) {
+                web_api::terminal_flush();
+                web_api::storage_flush(opencode_storage::FlushReason::Hide, false);
+            }
+        });
+        doc.add_event_listener_with_callback("visibilitychange", on_vis.as_ref().unchecked_ref()).ok();
+        on_vis.forget();
+    }
 }
 
 /// Known, validated page query parameters mapped to app arguments. CLI-only, headless and
@@ -141,9 +395,10 @@ fn page_args() -> Vec<String> {
         let pair = js_sys::Array::from(&entry);
         let (Some(key), value) = (pair.get(0).as_string(), pair.get(1).as_string().unwrap_or_default()) else { continue };
         match key.as_str() {
+            "server" | "session" | "directory" if cfg!(feature = "playground") => {}
             "server" | "session" | "directory" | "language" | "tab-layout" | "preset" | "ui-font" | "code-font" | "font-smoothing" => {
                 if !value.is_empty() {
-                    out.push(format!("--{key}"));
+                    out.push(["--", key.as_str()].concat());
                     out.push(value);
                 }
             }
@@ -165,7 +420,7 @@ fn page_args() -> Vec<String> {
             }
             "debug" | "reduced-motion" | "sidebar-closed" | "read-only" | "no-plugins" | "plugins-eager" | "no-stream" => {
                 if !matches!(value.as_str(), "0" | "false") {
-                    out.push(format!("--{key}"));
+                    out.push(["--", key.as_str()].concat());
                 }
             }
             _ => {}

@@ -3,8 +3,9 @@
 use super::net::{drop_tunnels, on_path, parse_trace_field, run_clean_async, spawn_socks_bridge};
 use super::warp::kill_lingering;
 use super::{
-    LISTS, SOCKS_HTTP, TOR_CONTROL, TOR_HTTP, TOR_SOCKS, fetch_list, format_socks, is_burned,
-    load_saved, now_ms, parse_socks, pinned, proxy_key, save_saved, st, state_dir, user_data_dir,
+    LISTS, SOCKS_HTTP, TOR_CONTROL, TOR_HTTP, TOR_SOCKS, TRACE, fetch_list, format_socks,
+    is_burned, load_saved, now_ms, parse_socks, pinned, proxy_key, save_saved, st, state_dir,
+    user_data_dir,
 };
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::Value;
@@ -17,6 +18,18 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+/// Geonode's public fresh list (JSON, unlike the text feeds in `LISTS`): recently checked HTTP
+/// proxies first. No key needed at this limit.
+const GEONODE_URL: &str = "https://proxylist.geonode.com/api/proxy-list?limit=200&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Csocks5";
+
+/// Where a pool candidate must answer, in order: the gateway first, then two independent trace
+/// services. A proxy that can only reach one of them is still a working exit for the app.
+const PROBE_TARGETS: [&str; 3] = [
+    "https://opencode.ai",
+    TRACE,
+    "https://1.1.1.1/cdn-cgi/trace",
+];
 
 const POOL_TARGET: usize = 30;
 const POOL_TTL_MS: f64 = 10.0 * 60_000.0;
@@ -214,6 +227,10 @@ pub(super) async fn start_tor() -> Value {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    // A Tor that never bootstrapped is not worth keeping: left alive it keeps its SOCKS port open,
+    // the next click takes the warm path, the bare connect succeeds, and the app reports "Tor
+    // active" over a daemon with no circuit while every request behind it fails.
+    stop_tor().await;
     serde_json::json!({ "ok": false, "message": "Tor did not finish connecting in 90 s." })
 }
 
@@ -306,25 +323,30 @@ pub(super) async fn proxy_works(p: &str) -> bool {
     let seconds: u64 = if load_saved().custom.is_some() { 8 } else { 2 };
     let sec = seconds.to_string();
     let nul = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let (ok, out) = run_clean_async(
-        "curl",
-        &[
-            "-s",
-            "-m",
-            &sec,
-            "-o",
-            nul,
-            "-w",
-            "%{http_code}",
-            "-x",
-            p,
-            "https://opencode.ai",
-        ],
-        seconds * 1000 + 1000,
-    )
-    .await;
-    let code = out.trim();
-    ok && code.len() == 3 && (code.starts_with('2') || code.starts_with('3'))
+    for target in PROBE_TARGETS {
+        let (ok, out) = run_clean_async(
+            "curl",
+            &[
+                "-s",
+                "-m",
+                &sec,
+                "-o",
+                nul,
+                "-w",
+                "%{http_code}",
+                "-x",
+                p,
+                target,
+            ],
+            seconds * 1000 + 1000,
+        )
+        .await;
+        let code = out.trim();
+        if ok && code.len() == 3 && (code.starts_with('2') || code.starts_with('3')) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn exit_ip(p: &str) -> Option<String> {
@@ -387,13 +409,75 @@ async fn free_proxies() -> Vec<String> {
         .collect()
 }
 
+/// Geonode rows (`{ip, port, protocols}`) as `http://ip:port` strings. Entries that only speak
+/// SOCKS are skipped here — the SOCKS pool has its own list — and malformed rows are dropped, so
+/// a shape change upstream degrades to "no Geonode proxies", never to garbage candidates.
+fn parse_geonode(text: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let rows = v
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| v.as_array());
+    let Some(rows) = rows else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let ip = row["ip"].as_str()?.trim();
+            let port = match &row["port"] {
+                Value::Number(n) => n.to_string(),
+                Value::String(s) => s.trim().to_string(),
+                _ => return None,
+            };
+            if ip.is_empty()
+                || port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || !(1..=5).contains(&port.len())
+            {
+                return None;
+            }
+            if let Some(protocols) = row["protocols"].as_array() {
+                let speaks_http = protocols.iter().any(|p| {
+                    p.as_str().is_some_and(|s| {
+                        let s = s.to_ascii_lowercase();
+                        s == "http" || s == "https"
+                    })
+                });
+                if !speaks_http {
+                    return None;
+                }
+            }
+            Some(format!("http://{ip}:{port}"))
+        })
+        .collect()
+}
+
+async fn geonode_proxies() -> Vec<String> {
+    match fetch_list(GEONODE_URL.into()).await {
+        Ok(r) if r["ok"].as_bool() == Some(true) => {
+            parse_geonode(r["text"].as_str().unwrap_or(""))
+        }
+        _ => Vec::new(),
+    }
+}
+
 async fn sources() -> Vec<String> {
     let own = custom_list();
-    if own.is_empty() {
-        free_proxies().await
-    } else {
-        own
+    if !own.is_empty() {
+        return own;
     }
+    // The text feeds are first-hit-wins; Geonode (JSON, recently checked) always joins them, so a
+    // dead text feed no longer leaves the pool with nothing to try.
+    let mut all = free_proxies().await;
+    let mut seen: HashSet<String> = all.iter().map(|p| proxy_key(p)).collect();
+    for p in geonode_proxies().await {
+        if seen.insert(proxy_key(&p)) {
+            all.push(p);
+        }
+    }
+    all
 }
 
 fn pool_live() -> Vec<String> {
@@ -788,6 +872,29 @@ mod tor_auth_tests {
     #[test]
     fn no_geoip_means_no_country_filter() {
         assert!(super::geo_dir(r"C:\nowhere\tor\Tor\tor.exe").is_none());
+    }
+}
+
+#[cfg(test)]
+mod geonode_tests {
+    #[test]
+    fn geonode_rows_become_http_proxies_and_socks_only_rows_are_skipped() {
+        let text = r#"{"data":[
+            {"ip":"203.0.113.7","port":3128,"protocols":["http"]},
+            {"ip":"198.51.100.9","port":"8080","protocols":["https","socks5"]},
+            {"ip":"192.0.2.4","port":1080,"protocols":["socks5"]},
+            {"ip":"","port":3128,"protocols":["http"]},
+            {"ip":"203.0.113.8","port":"x","protocols":["http"]}
+        ]}"#;
+        assert_eq!(
+            super::parse_geonode(text),
+            vec![
+                "http://203.0.113.7:3128".to_string(),
+                "http://198.51.100.9:8080".to_string(),
+            ]
+        );
+        assert!(super::parse_geonode("not json").is_empty());
+        assert!(super::parse_geonode("{}").is_empty());
     }
 }
 

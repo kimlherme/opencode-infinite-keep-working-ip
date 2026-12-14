@@ -3,7 +3,7 @@
 
 use super::{SETTINGS_PAGES, SETTINGS_SCREEN};
 use opencode_feature_settings::{
-    ABOUT_NOTICES_OVERLAY_ID, OVERLAY_ID, PROVIDER_REMOVAL_OVERLAY_ID, Scheme, Settings,
+    ABOUT_NOTICES_OVERLAY_ID, GO_USAGE_OVERLAY_ID, OVERLAY_ID, PROVIDER_REMOVAL_OVERLAY_ID, Scheme, Settings,
     THEME_PICKER_OVERLAY_ID, WORKTREE_DELETE_OVERLAY_ID, back_to_app, change_settings, close_settings, open_settings,
     open_settings_at, pages, search, set_fold_user, set_scheme, set_show_agent, settings_key,
     toggle_settings,
@@ -76,12 +76,56 @@ impl App {
         }
     }
 
+    pub fn set_disable_local_server(&mut self, disabled: bool, tx: &mut Tx) {
+        if !crate::servers::has_local_server_slot() {
+            return;
+        }
+        if !disabled && crate::servers::local_server_forced_disabled() {
+            return;
+        }
+        tx.instant();
+        self.change_settings(|x| x.disable_local_server = disabled);
+        self.apply_local_server_disabled(disabled, tx);
+    }
+
+    pub(crate) fn apply_local_server_disabled(&mut self, disabled: bool, tx: &mut Tx) {
+        crate::servers::sync_local_server_disabled(disabled, self.persists());
+        if crate::servers::local_server_disabled() {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::servers::sidecar::disable();
+            crate::servers::runtime::clear_sidecar();
+            crate::launch::clear_sidecar(self);
+            self.leave_hidden_server(tx);
+            if self.kernel.slots.get(&SETTINGS_PAGES).server.key.is_sidecar()
+                && let Some(next_key) = crate::servers::registry::visible(self).into_iter().next().map(|e| e.key())
+            {
+                self.kernel.slots.get_mut(&SETTINGS_PAGES).server.key = next_key;
+            }
+        } else {
+            if crate::servers::runtime::own_server().is_none() {
+                crate::servers::runtime::set_sidecar(&crate::launch::initial_server());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                crate::servers::sidecar::start();
+                if let Some(wake) = (*self.waker).clone() {
+                    crate::servers::sidecar::register_wake(wake);
+                }
+            }
+        }
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+
     pub fn settings_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         settings_key(self, ev, tx)
     }
 
     pub fn toggle_settings(&mut self, tx: &mut Tx) {
+        let was_open = self.settings_open();
         toggle_settings(self, tx);
+        if was_open && !self.settings_open() && self.window.focused {
+            crate::notifications::seen_routed(self);
+        }
     }
 
     pub fn zoom_by(&mut self, dir: i32, tx: &mut Tx) {
@@ -140,6 +184,7 @@ impl App {
     }
 
     /// Initializes a freshly opened dedicated Settings window at `(page, server)`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_settings_window_target(&mut self, page: pages::Page, server: opencode_kit::servers::ServerKey) {
         self.kernel.slots.get_mut(&SETTINGS_PAGES).server.key = server;
         self.open_settings_at(page);
@@ -150,10 +195,6 @@ impl App {
     pub(crate) fn navigate_settings_window(&mut self, page: pages::Page, server: opencode_kit::servers::ServerKey, tx: &mut Tx) {
         self.kernel.slots.get_mut(&SETTINGS_PAGES).server.key = server;
         self.open_settings_page(page, tx);
-    }
-
-    pub fn show_settings_page(&mut self, page: pages::Page) {
-        pages::show_page(self, page);
     }
 
     pub fn open_settings_page(&mut self, page: pages::Page, tx: &mut Tx) {
@@ -202,6 +243,7 @@ impl Feature<App> for SettingsFeature {
                     s.pop_out_settings(tx);
                 },
             )
+            .bind_id(Bind::SettingsWindow.id())
             .when(|s: &App| s.can_pop_out_settings()),
         );
         // Flips Text rendering from the palette, to compare renderers on the same screen.
@@ -214,7 +256,7 @@ impl Feature<App> for SettingsFeature {
         builder.register_overlay(
             OverlayRegistration::<App>::new(ABOUT_NOTICES_OVERLAY_ID)
                 .with_render(crate::overlays::layer::ACTION_DIALOG, |s, cx| {
-                    let p = crate::palette::pal(s.dark(cx));
+                    let p = &crate::palette::pal(s.dark(cx));
                     pages::about::notices_dialog(s, p, cx)
                 })
                 .above(crate::terminal::PASTE_OVERLAY_ID)
@@ -226,7 +268,7 @@ impl Feature<App> for SettingsFeature {
         builder.register_overlay(
             OverlayRegistration::<App>::new(WORKTREE_DELETE_OVERLAY_ID)
                 .with_render(crate::overlays::layer::ACTION_DIALOG, |s, cx| {
-                    let p = crate::palette::pal(s.dark(cx));
+                    let p = &crate::palette::pal(s.dark(cx));
                     pages::worktrees::dialog(s, p, cx)
                 })
                 .above(crate::terminal::PASTE_OVERLAY_ID)
@@ -250,11 +292,17 @@ impl Feature<App> for SettingsFeature {
                 .with_dismiss(|s, tx| back_to_app(s, tx)),
         );
         builder.register_overlay(
+            OverlayRegistration::<App>::new(GO_USAGE_OVERLAY_ID)
+                // Rendered inline from `pages::go_usage::trigger` via `El::portal(POPOVERS, ...)`.
+                .with_key_in(crate::overlays::key_band::POPUP, |s, ev, tx| pages::go_usage::key(s, ev, tx))
+                .with_dismiss(|s, tx| {
+                    tx.instant();
+                    pages::go_usage::close(s);
+                }),
+        );
+        builder.register_overlay(
             OverlayRegistration::<App>::new(THEME_PICKER_OVERLAY_ID)
-                .with_render(crate::overlays::layer::CHROME_POPUP, |s, cx| {
-                    let p = crate::palette::pal(s.dark(cx));
-                    pages::theme_picker::overlay(s, p, cx)
-                })
+                // Rendered inline from `pages::theme_picker::trigger` via `El::portal(POPOVERS, ...)`.
                 .with_key_in(crate::overlays::key_band::POPUP, |s, ev, tx| pages::theme_picker::key(s, ev, tx))
                 .with_dismiss(|s, tx| {
                     tx.instant();
@@ -265,7 +313,7 @@ impl Feature<App> for SettingsFeature {
             OverlayRegistration::<App>::new(PROVIDER_REMOVAL_OVERLAY_ID)
                 .with_render(crate::overlays::layer::ELEVATED_DIALOG, |s, cx| {
                     if s.settings_open() {
-                        let p = crate::palette::pal(s.dark(cx));
+                        let p = &crate::palette::pal(s.dark(cx));
                         pages::providers::confirmation(s, p, cx)
                     } else {
                         Vec::new()
@@ -286,7 +334,25 @@ impl Feature<App> for SettingsFeature {
         builder.schedule(stage::REACT_STATUS, "settings.project", |s, _, tx| pages::project::poll(s, tx));
         builder.schedule(stage::REACT_STATUS, "settings.about", |s, now, tx| pages::about::poll(s, now, tx));
         builder.schedule(stage::REACT_STATUS, "settings.theme_picker", |s, now, tx| pages::theme_picker::poll(s, now, tx));
+        builder.schedule(stage::REACT_STATUS, "settings.secrets", |s, _, tx| pages::secrets::poll(s, tx));
         // Precaution: shares `SETTINGS_PAGES.project` with `settings.project`.
         builder.schedule(stage::REACT_STATUS, "settings.projects", |s, _, _| pages::projects::poll(s)).after("settings.project");
+        #[cfg(target_arch = "wasm32")]
+        {
+            builder.add_setup("settings.themes_waker", |_, w| {
+                opencode_ui::themes::register_waker(w);
+            });
+            builder.schedule(stage::REACT_STATUS, "settings.themes_catalog", |_, _, tx| {
+                thread_local! {
+                    static SEEN_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+                }
+                let generation = opencode_ui::themes::generation();
+                if SEEN_GENERATION.replace(generation) != generation {
+                    tx.instant();
+                    return true;
+                }
+                false
+            });
+        }
     }
 }

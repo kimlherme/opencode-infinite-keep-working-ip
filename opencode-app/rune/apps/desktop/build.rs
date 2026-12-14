@@ -1,7 +1,10 @@
 // The system DLLs loaded on first use: DELAY_LOADED, shared with the app as a library (apps/desktop-library).
 include!("delay_loaded.rs");
+// Build-time `.psbc` precompilation of wasm32-reachable static host JS chunks.
+include!("host_chunks.rs");
 
 fn main() {
+    println!("cargo:rerun-if-changed=host_chunks.rs");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_BUILD_CHANNEL");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_WINDOW_TITLE");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_VERSION");
@@ -40,9 +43,10 @@ fn main() {
     let packaged = env("OPENCODE_RUNE_BUILD_CHANNEL").is_some_and(|c| c != "local");
     let release_profile = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
     let wasm = env("CARGO_CFG_TARGET_ARCH").as_deref() == Some("wasm32");
+    let office = std::env::var_os("CARGO_FEATURE_OFFICE").is_some();
     let force_embed = env("OPENCODE_RUNE_EMBED_PLUGINS").as_deref() == Some("1");
     if packaged || release_profile || wasm || force_embed {
-        embed_js_plugins(std::path::Path::new(&manifest_dir), std::path::Path::new(&out_dir));
+        embed_js_plugins(std::path::Path::new(&manifest_dir), std::path::Path::new(&out_dir), wasm, office);
     } else {
         println!("cargo:rustc-cfg=disk_builtins");
         write_disk_builtins_stub(std::path::Path::new(&out_dir));
@@ -80,7 +84,8 @@ fn main() {
     let title = env("OPENCODE_RUNE_WINDOW_TITLE").unwrap_or_else(|| win_install::default_name(env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref()).into());
     let version = env("OPENCODE_RUNE_VERSION").or_else(|| env("CARGO_PKG_VERSION")).unwrap_or_default();
     let dir = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let (icon, manifest) = (dir.join("assets/icon.ico"), dir.join("assets/windows/app.manifest"));
+    let icon = dir.join(if env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref() == Some("stable") { "assets/icon-prod/icon.ico" } else { "assets/icon.ico" });
+    let manifest = dir.join("assets/windows/app.manifest");
     let resources = win_install::resources::Resources::new(&icon, &manifest, win_install::EXE, &version).names(&title, &title);
     if let Err(e) = win_install::resources::embed(&resources) {
         panic!("{e}");
@@ -109,6 +114,8 @@ pub static CODE_LANGUAGES: &[(&str, &[&str])] = &[];
 #[allow(dead_code)]
 pub static HASHES: &[(&str, &str)] = &[];
 #[allow(dead_code)]
+pub static HOST_CHUNKS: &[(&str, u64, &[u8])] = &[];
+#[allow(dead_code)]
 pub static TSCONFIG: &str = \"\";
 ";
     let path = out.join("js_builtins.rs");
@@ -117,12 +124,19 @@ pub static TSCONFIG: &str = \"\";
     }
 }
 
+/// Desktop-only built-in plugins omitted from `wasm32` builds because their host engines
+/// (CEF sidecar, local process tunnels, OS self-updater, QR pairing service, WSL) do not exist
+/// in a browser.
+const WASM_EXCLUDED_PLUGINS: &[&str] = &["browser", "pairing", "ssh", "updater", "wsl"];
+
 /// The built-in Psychoscript JS plugins (every `plugins/<id>/` with a `plugin.toml`), embedded
 /// as `js_builtins.rs`. Every script module is precompiled to portable `.psbc` bytecode here so
 /// launch decodes bytecode directly; its raw JS/TS source text is omitted from `.rdata` once
 /// compiled (while `HASHES`, `CONTRIBUTIONS`, `SIGNALS`, `CODE_LANGUAGES`, `plugin.toml`,
-/// `icons/*.svg`, and `catalog-*.bin` are preserved).
-fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
+/// `icons/*.svg`, and `catalog-*.bin` are preserved). On `wasm32`, desktop-only plugins and
+/// non-English plugin catalogs are omitted to keep the Wasm module lean and avoid booting unused
+/// plugin VMs.
+fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path, wasm: bool, office: bool) {
     use std::fmt::Write as _;
     let root = manifest_dir.join("../../plugins");
     println!("cargo:rerun-if-changed={}", root.display());
@@ -146,11 +160,12 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
     // known to be this build's.
     let mut hashes = String::from("pub static HASHES: &[(&str, &str)] = &[\n");
     let mut dirs: Vec<_> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    dirs.sort();
+    dirs.sort_unstable();
 
     struct PluginBundle {
         id: String,
         files: Vec<(String, std::path::PathBuf)>,
+        manifest_json: Option<std::path::PathBuf>,
         scripts: Vec<(String, String)>,
         catalog: std::path::PathBuf,
     }
@@ -160,11 +175,40 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
         if !toml.is_file() {
             continue;
         }
-        println!("cargo:rerun-if-changed={}", dir.display());
         let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut manifest_json: Option<std::path::PathBuf> = None;
+        if wasm {
+            if WASM_EXCLUDED_PLUGINS.contains(&id.as_str()) || (id == "microsoft-office" && !office) {
+                continue;
+            }
+            println!("cargo:rerun-if-changed={}", toml.display());
+            let manifest_src = std::fs::read_to_string(&toml)
+                .unwrap_or_else(|e| panic!("read built-in plugin manifest {id}/plugin.toml: {e}"));
+            let manifest: opencode_plugin_spec::Manifest = toml_edit::de::from_str(&manifest_src)
+                .unwrap_or_else(|e| panic!("parse built-in plugin manifest {id}/plugin.toml: {e}"));
+            if !manifest.os.is_empty() && !manifest.os.contains(&opencode_plugin_spec::Platform::Web) {
+                continue;
+            }
+            let json = serde_json::to_string(&manifest)
+                .unwrap_or_else(|e| panic!("serialize built-in plugin manifest {id}: {e}"));
+            let json_path = out.join(format!("manifest-{id}.json"));
+            write_if_changed(&json_path, json.as_bytes());
+            manifest_json = Some(json_path);
+        }
+        println!("cargo:rerun-if-changed={}", dir.display());
         let mut files = Vec::new();
         walk(&dir, &dir, &mut files);
-        files.sort();
+        files.sort_unstable();
+        if wasm {
+            // Browser (`wasm32`) builds pack English (`"en"`) plugin catalogs alone, matching
+            // `crates/opencode-i18n` stripping non-English app locales from the Wasm module.
+            files.retain(|(rel, _)| {
+                let Some(name) = rel.strip_prefix("locales/").and_then(|s| s.strip_suffix(".json")) else {
+                    return true;
+                };
+                name == "en" || name == "fill/en"
+            });
+        }
         // FNV-1a over each file's path and bytes, in order: stable across toolchains, so a record
         // matches as long as this plugin's own files are the same.
         let hash = files.iter().flat_map(|(rel, path)| [rel.as_bytes().to_vec(), vec![0], std::fs::read(path).unwrap_or_default(), vec![0]]).flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
@@ -193,26 +237,27 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
             .flat_map(|src| src.split("ctx.Add").skip(1).filter_map(|rest| rest.split_once('(').map(|(name, _)| name.to_owned())).collect::<Vec<_>>())
             .filter(|name| !name.is_empty() && name.chars().all(char::is_alphanumeric))
             .collect();
-        kinds.sort();
+        kinds.sort_unstable();
         kinds.dedup();
         writeln!(contributions, "    ({id:?}, &{kinds:?}),").ok();
         let mut sigs: Vec<String> = js_sources.iter().flat_map(|src| extract_signals(src)).collect();
-        sigs.sort();
+        sigs.sort_unstable();
         sigs.dedup();
         writeln!(signals, "    ({id:?}, &{sigs:?}),").ok();
         if let Some(langs) = code_languages(&js_sources) {
             writeln!(languages, "    ({id:?}, &{langs:?}),").ok();
         }
-        bundles.push(PluginBundle { id, files, scripts, catalog });
+        bundles.push(PluginBundle { id, files, manifest_json, scripts, catalog });
     }
 
     // Precompile every built-in script module in parallel across host cores into `.psbc`.
+    // On wasm32, strip embedded JS source text from `.psbc` bytecode to save ~504 KB raw.
     let jobs: Vec<(usize, &str, &str, &str)> = bundles
         .iter()
         .enumerate()
         .flat_map(|(idx, b)| b.scripts.iter().map(move |(rel, src)| (idx, b.id.as_str(), rel.as_str(), src.as_str())))
         .collect();
-    let compiled = precompile_jobs(&jobs);
+    let compiled = precompile_jobs(&jobs, wasm);
     let mut psbc_by_plugin: Vec<Vec<(&str, std::path::PathBuf)>> = vec![Vec::new(); bundles.len()];
     for ((plugin_idx, id, rel, _), result) in jobs.iter().zip(compiled) {
         let bytes = result.unwrap_or_else(|msg| panic!("failed to precompile built-in plugin {id}/{rel}: {msg}"));
@@ -243,9 +288,19 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
             if compiled_paths.contains(rel.as_str()) {
                 continue;
             }
+            // On wasm32, replace raw `plugin.toml` with its build-time serialized
+            // `plugin.manifest.json` so `opencode-plugin-runtime` omits `toml_edit` / `winnow`.
+            if wasm && rel == "plugin.toml" {
+                continue;
+            }
             let name = format!("FILE_{}", consts.lines().count());
             writeln!(consts, "const {name}: &str = include_str!({:?});", path.display().to_string()).ok();
             writeln!(code, "        ({rel:?}, {name}),").ok();
+        }
+        if let Some(manifest_path) = &bundle.manifest_json {
+            let name = format!("FILE_{}", consts.lines().count());
+            writeln!(consts, "const {name}: &str = include_str!({:?});", manifest_path.display().to_string()).ok();
+            writeln!(code, "        (\"plugin.manifest.json\", {name}),").ok();
         }
         code.push_str("    ], &[\n");
         for (rel, psbc_path) in psbc_files {
@@ -259,20 +314,17 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
     languages.push_str("];\n");
     hashes.push_str("];\n");
     code = consts + &code + &contributions + &signals + &languages + &hashes;
+    if wasm {
+        emit_wasm_host_chunks(manifest_dir, out, &mut code);
+    } else {
+        code.push_str("#[allow(dead_code)]\npub static HOST_CHUNKS: &[(&str, u64, &[u8])] = &[];\n");
+    }
     let tsconfig = root.join("tsconfig.json");
     println!("cargo:rerun-if-changed={}", tsconfig.display());
     writeln!(code, "#[allow(dead_code)]\npub static TSCONFIG: &str = include_str!({:?});", tsconfig.display().to_string()).ok();
     write_if_changed(&out.join("js_builtins.rs"), code.as_bytes());
 
-    fn write_if_changed(path: &std::path::Path, bytes: &[u8]) {
-        if std::fs::read(path).ok().as_deref() != Some(bytes)
-            && let Err(e) = std::fs::write(path, bytes)
-        {
-            panic!("write {}: {e}", path.display());
-        }
-    }
-
-    fn precompile_jobs(jobs: &[(usize, &str, &str, &str)]) -> Vec<Result<Vec<u8>, String>> {
+    fn precompile_jobs(jobs: &[(usize, &str, &str, &str)], strip_source: bool) -> Vec<Result<Vec<u8>, String>> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         if jobs.is_empty() {
             return Vec::new();
@@ -291,7 +343,12 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
                     break;
                 }
                 let (_, _, rel, src) = jobs[idx];
-                let res = rune_psychoscript::precompile_module(rel, src).map_err(|e| e.message);
+                let res = if strip_source {
+                    rune_psychoscript::precompile_module_stripped(rel, src)
+                } else {
+                    rune_psychoscript::precompile_module(rel, src)
+                }
+                .map_err(|e| e.message);
                 local.push((idx, res));
             }
             local
@@ -340,7 +397,7 @@ fn embed_js_plugins(manifest_dir: &std::path::Path, out: &std::path::Path) {
                 }
             }
         }
-        out.sort();
+        out.sort_unstable();
         out.dedup();
         Some(out)
     }

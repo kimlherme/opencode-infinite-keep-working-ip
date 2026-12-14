@@ -84,10 +84,23 @@ impl StripRow {
 pub struct Geometry {
     pub list_left: f32,
     pub list_top: f32,
+    pub list_width: f32,
+    pub rtl: bool,
     pub freeform: bool,
     pub next_color: Option<Color>,
     pub blocks: Vec<Block>,
     pub rows: Vec<StripRow>,
+}
+
+impl Geometry {
+    /// True when pointer `x` enters the outer 12 pt inline-start gutter (right edge in RTL).
+    pub(super) fn is_outdent(&self, x: f32) -> bool {
+        if self.rtl && self.list_width > 0.0 {
+            x > self.list_left + self.list_width - 12.0
+        } else {
+            x < self.list_left + 12.0
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,20 +168,38 @@ pub struct Active {
 pub enum State {
     #[default]
     Idle,
-    Pending { source: Source, touch: bool, press_top: Option<f32> },
+    Pending {
+        source: Source,
+        touch: bool,
+        press_top: Option<f32>,
+        /// Tab UID already selected on `Phase::Down`, so releasing without dragging swallows
+        /// only that press gesture's trailing `Press`.
+        selected_on_down: Option<String>,
+    },
     /// Boxed to keep `State` compact (`clippy::large_enum_variant`).
     Dragging(Box<Active>),
     /// Trailing click suppression right after a drag ends (`suppress-click`).
     Dropped,
+    /// Trailing click suppression after `Phase::Down` already selected tab `uid` and released
+    /// without starting a drag.
+    SelectedOnDown { uid: String },
 }
 
 pub enum Event {
-    Down { source: Source, touch: bool, list_top: Option<f32> },
+    Down {
+        source: Source,
+        touch: bool,
+        list_top: Option<f32>,
+        selected_on_down: Option<String>,
+    },
+    /// Records that `Phase::Down` already selected tab `uid` when drag reordering is disabled
+    /// (e.g. active filter), so the trailing `Press` on `uid` is still swallowed.
+    SelectedOnDown { uid: String },
     Move { x: f32, y: f32, dx: f32, dy: f32, list_top: Option<f32>, geometry: Option<Geometry>, now: f64 },
     Tick { now: f64 },
     Up,
     Cancel,
-    Press,
+    Press(Option<String>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -176,6 +207,7 @@ pub enum Effect {
     None,
     Redraw { wake_after: Option<Duration> },
     Click,
+    SwallowClick,
     Commit { blocks: Vec<Block>, intent: Intent },
 }
 
@@ -265,17 +297,27 @@ impl State {
 
 pub fn step(state: &mut State, event: Event) -> Effect {
     match (std::mem::take(state), event) {
-        (State::Idle | State::Dropped | State::Pending { .. }, Event::Down { source, touch, list_top }) => {
-            *state = State::Pending { source, touch, press_top: list_top };
+        (
+            State::Idle | State::Dropped | State::Pending { .. } | State::SelectedOnDown { .. },
+            Event::Down { source, touch, list_top, selected_on_down },
+        ) => {
+            *state = State::Pending { source, touch, press_top: list_top, selected_on_down };
             Effect::None
         }
-        (State::Pending { source, touch, press_top }, Event::Move { x, y, dx, dy, geometry, now, .. }) => {
+        (
+            State::Idle | State::Dropped | State::Pending { .. } | State::SelectedOnDown { .. },
+            Event::SelectedOnDown { uid },
+        ) => {
+            *state = State::SelectedOnDown { uid };
+            Effect::None
+        }
+        (State::Pending { source, touch, press_top, selected_on_down }, Event::Move { x, y, dx, dy, geometry, now, .. }) => {
             if dx.hypot(dy) < slop(touch) {
-                *state = State::Pending { source, touch, press_top };
+                *state = State::Pending { source, touch, press_top, selected_on_down };
                 return Effect::None;
             }
             let Some(geometry) = geometry else {
-                *state = State::Pending { source, touch, press_top };
+                *state = State::Pending { source, touch, press_top, selected_on_down };
                 return Effect::None;
             };
             let top = geometry.list_top;
@@ -330,8 +372,22 @@ pub fn step(state: &mut State, event: Event) -> Effect {
             }
         }
         (State::Dragging(_), Event::Cancel) => Effect::Redraw { wake_after: None },
-        (State::Idle | State::Pending { .. }, Event::Press) => Effect::Click,
-        (State::Dropped, Event::Press) => Effect::None,
+        (State::Pending { selected_on_down: Some(uid), .. }, Event::Up) => {
+            *state = State::SelectedOnDown { uid };
+            Effect::None
+        }
+        (State::SelectedOnDown { uid }, Event::Up) => {
+            *state = State::SelectedOnDown { uid };
+            Effect::None
+        }
+        (State::SelectedOnDown { .. }, Event::Cancel) => Effect::None,
+        (
+            State::SelectedOnDown { uid: prev } | State::Pending { selected_on_down: Some(prev), .. },
+            Event::Press(Some(cur)),
+        ) if prev == cur => Effect::SwallowClick,
+        (State::SelectedOnDown { .. }, Event::Press(_)) => Effect::Click,
+        (State::Idle | State::Pending { .. }, Event::Press(_)) => Effect::Click,
+        (State::Dropped, Event::Press(_)) => Effect::SwallowClick,
         (State::Pending { .. }, Event::Up | Event::Cancel) => Effect::None,
         (s, _) => {
             *state = s;
@@ -385,7 +441,7 @@ fn start_or_update(
 }
 
 fn combine_locked(armed_key: &str, geometry: &Geometry, x: f32, content_y: f32) -> bool {
-    if !geometry.freeform || x < geometry.list_left + 12.0 {
+    if !geometry.freeform || geometry.is_outdent(x) {
         return false;
     }
     geometry.rows.iter().any(|r| match r {
@@ -448,12 +504,14 @@ pub fn commit(
             let mut moved = blocks.to_vec();
             let block = moved.remove(from);
             moved.insert(to.min(moved.len()), block);
+            // Borrow each block's keys as a slice: no temporary `Vec` per block.
             let ordered: Vec<String> = moved
                 .iter()
                 .flat_map(|b| match b {
-                    Block::Group { tabs, .. } => tabs.clone(),
-                    Block::Tab { key, .. } => vec![key.clone()],
+                    Block::Group { tabs, .. } => tabs.as_slice(),
+                    Block::Tab { key, .. } => std::slice::from_ref(key),
                 })
+                .cloned()
                 .collect();
             let rest: Vec<String> = all.iter().filter(|k| !ordered.contains(k)).cloned().collect();
             out.tabs = ordered.into_iter().chain(rest).collect();
@@ -465,7 +523,7 @@ pub fn commit(
                 })
                 .collect();
             if out.manual_groups.len() > 1 {
-                let rank: HashMap<&str, usize> = out
+                let rank: rustc_hash::FxHashMap<&str, usize> = out
                     .group_order
                     .iter()
                     .filter_map(|k| k.strip_prefix("manual:"))

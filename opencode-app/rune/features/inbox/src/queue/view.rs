@@ -11,7 +11,7 @@ use opencode_ui::keycap::{self, Size as KeycapSize, Tone as KeycapTone};
 use opencode_ui::keymap::Bind;
 use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
-use opencode_ui::odometer::odometer;
+use opencode_ui::odometer::odometer_reduced;
 use opencode_ui::palette::Pal;
 use opencode_ui::style::{UI, UI_MED};
 
@@ -56,7 +56,18 @@ pub struct Row {
     pub preview: Option<Preview>,
     pub quotes: usize,
     pub files: usize,
+    pub comments: usize,
     pub pending: bool,
+}
+
+impl Row {
+    /// Timeline destination key when this queued row promotes to a pending/delivered steer:
+    /// attachment-only rows (with zero comments of any kind, including `PromptComment::File`)
+    /// mount `ui-{id}/attachments` without a `u-{id}/bubble` text bubble (`span.rs`,
+    /// `delivery.rs`).
+    pub fn steer_target_key(&self) -> String {
+        self.timeline_ends().map_or_else(|| format!("u-{}/bubble", self.id), |ends| ends.face)
+    }
 }
 
 type QueueRow = Row;
@@ -68,28 +79,47 @@ pub struct RowLabel {
     pub preview: Option<Preview>,
     pub quotes: usize,
     pub files: usize,
+    pub comments: usize,
 }
 
 impl RowLabel {
     pub fn into_row(self, id: String, pending: bool) -> Row {
-        Row { id, text: self.text, preview: self.preview, quotes: self.quotes, files: self.files, pending }
+        Row {
+            id,
+            text: self.text,
+            preview: self.preview,
+            quotes: self.quotes,
+            files: self.files,
+            comments: self.comments,
+            pending,
+        }
     }
 }
 
 fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut words = s.split_whitespace();
+    let Some(first) = words.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(s.len());
+    out.push_str(first);
+    for word in words {
+        out.push(' ');
+        out.push_str(word);
+    }
+    out
 }
 
 /// What a pending steer's bubble says: its words, or its quote/attachment count when it has none.
 pub fn pending_label(item: &InboxItem) -> String {
-    let files = model::user_files(&item.id).len().max(item.files.len());
+    if !item.text.trim().is_empty() {
+        return item.text.clone();
+    }
+    let files = item.files.len() + opencode_kit::mention::user_path_attachments(&item.id).len();
     let quotes = model::user_comments(&item.id)
         .iter()
         .filter(|c| matches!(c, PromptComment::Quote(_) | PromptComment::Note(_)))
         .count();
-    if !item.text.trim().is_empty() {
-        return item.text.clone();
-    }
     format_counts(false, quotes, files)
 }
 
@@ -105,12 +135,8 @@ pub(crate) fn row_label(item: &InboxItem) -> RowLabel {
         .collect();
     let preview = if text.is_empty() { queue_preview(&quotes) } else { None };
     let extra_quotes = quotes.len().saturating_sub(usize::from(preview.is_some()));
-    let files = model::inbox_payload(&item.id)
-        .map(|p| model::parse_user_attachments(&p["files"]).len())
-        .unwrap_or(0);
-    let files = files.max(model::user_files(&item.id).len()).max(item.files.len())
-        + opencode_kit::mention::user_path_attachments(&item.id).len();
-    RowLabel { text, preview, quotes: extra_quotes, files }
+    let files = item.files.len() + opencode_kit::mention::user_path_attachments(&item.id).len();
+    RowLabel { text, preview, quotes: extra_quotes, files, comments: comments.len() }
 }
 
 fn queue_preview(comments: &[&PromptComment]) -> Option<Preview> {
@@ -134,19 +160,20 @@ fn queue_preview(comments: &[&PromptComment]) -> Option<Preview> {
 }
 
 fn format_counts(has_preview: bool, quotes: usize, files: usize) -> String {
-    let mut parts = Vec::with_capacity(2);
-    if quotes > 0 {
-        let label = if has_preview {
+    let quote_label = (quotes > 0).then(|| {
+        if has_preview {
             opencode_i18n::plural!("session.queue.moreQuotes", quotes)
         } else {
             opencode_i18n::plural!("session.queue.quotes", quotes)
-        };
-        parts.push(label);
+        }
+    });
+    let file_label = (files > 0).then(|| opencode_i18n::plural!("session.queue.attachments", files));
+    match (quote_label, file_label) {
+        (Some(q), Some(f)) => format!("{q}, {f}"),
+        (Some(q), None) => q,
+        (None, Some(f)) => f,
+        (None, None) => String::new(),
     }
-    if files > 0 {
-        parts.push(opencode_i18n::plural!("session.queue.attachments", files));
-    }
-    parts.join(", ")
 }
 
 fn counts_label(r: &QueueRow) -> String {
@@ -238,8 +265,8 @@ pub fn panel<H: QueueHost + 'static>(host: &H, p: &Pal, session: &str, busy: boo
         // A long queue builds the rows in sight of its scroll (a virtual list). Each list row is a
         // box around the queue's row, which keeps its key and the 1 pt under it (a list row's own
         // margin isn't part of its height), so a drag and a send find it as before.
-        let keys: Rc<Vec<String>> = Rc::new(rows.iter().map(|r| format!("{}-row", row_key(ops, r))).collect());
-        let (rows, ids, session_id, pal) = (Rc::new(rows), Rc::new(ids), session.to_owned(), *p);
+        let keys: Rc<[String]> = rows.iter().map(|r| format!("{}-row", row_key(ops, r))).collect();
+        let (rows, ids, session_id, pal) = (Rc::<[QueueRow]>::from(rows), Rc::<[String]>::from(ids), session.to_owned(), *p);
         let version = keys.clone();
         col()
             .key("queue-list")
@@ -267,12 +294,13 @@ pub fn panel<H: QueueHost + 'static>(host: &H, p: &Pal, session: &str, busy: boo
         .pt(6.0)
         .pb(if n > 4 { TUCK } else { TUCK + 6.0 });
     if n > 3 {
-        tray = tray.child(row().key("queue-count").px(6.0).pt(4.0).pb(1.0).child(odometer(
+        tray = tray.child(row().key("queue-count").px(6.0).pt(4.0).pb(1.0).child(odometer_reduced(
             format!("queue-count-{session}"),
             opencode_i18n::plural!("session.queue.count", n).to_uppercase(),
             n as f64,
             LABEL,
             p.muted,
+            host.reduced_motion(),
         )));
     }
     let list = if n > 4 {
@@ -289,6 +317,33 @@ pub fn panel<H: QueueHost + 'static>(host: &H, p: &Pal, session: &str, busy: boo
     shell.role("list").label_static(opencode_i18n::t!("rune.queue.label")).mb(-TUCK).child(tray.child(list))
 }
 
+/// Like [`alternate_hint`], but evaluates the two width thresholds inside
+/// `rune::memo::layout_with(room_key, ...)` so dragging a pane divider only invalidates the
+/// enclosing `composer-dock` region when the hint switches between hidden, word-only, and
+/// word+keycaps (at most twice across the entire drag, zero `settle_layout_reads` Pass 2 churn).
+pub fn alternate_hint_for_room<H: QueueHost + 'static>(p: &Pal, room_key: &str, sm: bool, steer: bool, has_queue: bool) -> Option<El> {
+    let word = if steer { opencode_i18n::t!("ui.promptInput.steer") } else { opencode_i18n::t!("ui.promptInput.queue") };
+    let labels = Bind::SubmitAlternate.keycaps();
+    let keys = if labels.is_empty() { 0.0 } else { 6.0 + keycap::chord_width(&labels, KeycapSize::Sm) };
+    let width = rune::text::measure(word, &[], UI_MED, None).0 + 12.0 + 10.0;
+    let tier = rune::memo::layout_with(room_key, move |r| {
+        if r[2] < width {
+            0u8
+        } else if sm && r[2] >= width + keys {
+            2u8
+        } else {
+            1u8
+        }
+    })
+    .unwrap_or(if sm { 2 } else { 1 });
+    let shown_labels = match tier {
+        0 => return None,
+        2 => labels,
+        _ => Vec::new(),
+    };
+    Some(alternate_hint_el::<H>(p, word, shown_labels, steer, has_queue))
+}
+
 /// "Queue ⌘⏎" (or "Steer ⌘⏎") beside the submit button while a turn runs and the composer holds
 /// a prompt: submits with the delivery Enter doesn't use. The keys show only in a window at least
 /// 640 wide (`sm`; `hidden sm:block`, `editor.tsx:1456-1458`). It sits in the toolbar's free
@@ -299,6 +354,10 @@ pub fn panel<H: QueueHost + 'static>(host: &H, p: &Pal, session: &str, busy: boo
 /// alternate shortcut and `Alt+Enter` "Queue first" (`editor.tsx:1471-1495`, `#63109`).
 pub fn alternate_hint<H: QueueHost + 'static>(p: &Pal, room: f32, sm: bool, steer: bool, has_queue: bool) -> Option<El> {
     let (word, labels) = alternate_hint_spec(room, sm, steer)?;
+    Some(alternate_hint_el::<H>(p, word, labels, steer, has_queue))
+}
+
+fn alternate_hint_el<H: QueueHost + 'static>(p: &Pal, word: &'static str, labels: Vec<String>, steer: bool, has_queue: bool) -> El {
     let hint = row()
         .key("alternate-delivery")
         .role("button")
@@ -314,11 +373,11 @@ pub fn alternate_hint<H: QueueHost + 'static>(p: &Pal, room: f32, sm: bool, stee
         .hover(p.hover)
         .press(p.pressed)
         .transition(rune::Transition::opacity())
-        .on_press_tx(|s: &mut H, tx: &mut Tx| on_alternate_press(s, tx))
+        .on_press(|s: &mut H, tx: &mut Tx| on_alternate_press(s, tx))
         .child(text(word).font(UI_MED).color(p.faint))
         .children((!labels.is_empty()).then(|| keycap::chord(p, &labels, KeycapSize::Sm, KeycapTone::Row)));
     // `inactive={delivery !== "steer" && !view.submit.queue?.count()}` (`editor.tsx:1474`).
-    let hint = if has_queue {
+    if has_queue {
         hint.help(word)
             .help_keys(Bind::SubmitAlternate.keycaps())
             .help_row(opencode_i18n::t!("session.queue.first"))
@@ -328,8 +387,7 @@ pub fn alternate_hint<H: QueueHost + 'static>(p: &Pal, room: f32, sm: bool, stee
         hint.help(opencode_i18n::t!("ui.promptInput.steerHint")).help_above()
     } else {
         hint
-    };
-    Some(hint)
+    }
 }
 
 fn alternate_hint_spec(room: f32, sm: bool, steer: bool) -> Option<(&'static str, Vec<String>)> {
@@ -390,9 +448,17 @@ fn on_handle_key(host: &mut dyn QueueHost, session: &str, id: &str, ids: &[Strin
     true
 }
 
+/// The `queued-{origin}` element key for prompt `id` across edits and reorders.
+pub fn row_key_id(ops: Option<&Queue>, id: &str) -> String {
+    match ops {
+        Some(q) => format!("queued-{}", q.origin(id)),
+        None => format!("queued-{id}"),
+    }
+}
+
 /// A row's key: its prompt's, as it was first queued while a change moves it.
 pub fn row_key(ops: Option<&Queue>, r: &QueueRow) -> String {
-    format!("queued-{}", ops.map_or_else(|| r.id.clone(), |q| q.origin(&r.id)))
+    row_key_id(ops, &r.id)
 }
 
 /// Row `k`'s state as it stands. While the turn is stopped the queue is parked: the first prompt
@@ -408,6 +474,7 @@ fn row_state(host: &dyn QueueHost, session: &str, r: &QueueRow, k: usize, busy: 
         dragging: host.queue_drag().active(session),
         offset: host.queue_drag().offset(session, k),
         key: row_key(ops, r),
+        transfer: ops.and_then(|q| q.descent_for(&r.id)).map(|d| d.chrome.clone()),
         index: k,
     }
 }
@@ -432,6 +499,8 @@ struct RowState {
     dragging: bool,
     offset: f32,
     key: String,
+    /// The gate of a message face flying down into this row (`transfer.rs`).
+    transfer: Option<rune::Live<f32>>,
     /// Its place in the strip, which keys its words and handle for scripts.
     index: usize,
 }
@@ -451,7 +520,7 @@ fn sort_motion() -> rune::Anim {
     rune::Anim::new(rune::Curve::tween(0.25, rune::Easing::cubic(0.25, 1.0, 0.5, 1.0)))
 }
 
-fn icon_button<H: QueueHost + 'static>(p: &Pal, key: &str, label: &str, glyph: &'static Icon, side: f32, size: f32, f: impl Fn(&mut H) + 'static) -> El {
+fn icon_button<H: QueueHost + 'static>(p: &Pal, key: &str, label: &str, glyph: &'static Icon, side: f32, size: f32, f: impl Fn(&mut H, &mut Tx) + 'static) -> El {
     row()
         .key(key.to_owned())
         .role("button")
@@ -463,7 +532,7 @@ fn icon_button<H: QueueHost + 'static>(p: &Pal, key: &str, label: &str, glyph: &
         .press(p.pressed)
         // The row it takes away goes at once (rows enter and leave on `SpringPair::NONE`), and the
         // tray closes over it on its height spring, as Desktop's `Grow` does.
-        .on_press(move |s: &mut H| f(s))
+        .on_press(move |s: &mut H, tx: &mut Tx| f(s, tx))
         .child(icon(glyph, size).color(p.icon_muted))
 }
 
@@ -476,15 +545,17 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
     let busy = st.busy;
     let counts = counts_label(r);
     let label = row_a11y_label(r, &counts);
-    let (ss, is, from) = (session.to_owned(), r.id.clone(), st.key.clone());
+    let (ss, is, from, target) = (session.to_owned(), r.id.clone(), st.key.clone(), r.steer_target_key());
     let (su, iu) = (session.to_owned(), r.id.clone());
     let (sr, ir) = (session.to_owned(), r.id.clone());
     let (se, ie) = (session.to_owned(), r.id.clone());
-    // A lifted row takes no hover: dnd-kit turns off the pointer for what it drags.
-    let shown = match (r.pending || st.parked || st.editing, st.lifted) {
+    // A lifted row takes no hover: dnd-kit turns off the pointer for what it drags. Keeping
+    // `shown` independent of `r.pending` keeps both `edit` and `full/words` stably mounted and at
+    // consistent hover opacity when `QueueReply::Finished` clears `r.pending` mid-flight (`actions`
+    // renders its 14 pt pending loader unconditionally below).
+    let shown = match (st.parked || st.editing || opencode_ui::style::hover_none(), st.lifted) {
         (true, _) => Shown::Always,
         (false, true) => Shown::Never,
-        (false, false) if opencode_ui::style::hover_none() => Shown::Always,
         (false, false) => Shown::OnHover,
     };
     let reveal = |e: El| match shown {
@@ -493,6 +564,10 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
         Shown::OnHover => e.group_opacity(0.0, 1.0),
     };
     let dim = st.editing || r.pending;
+    // A message face is flying down into this row: draw it as one preview, and let the tray's
+    // own controls take their place on landing (never fly a 32 pt control down the window).
+    let transfer = st.transfer.clone();
+    let transferring = transfer.is_some();
     let steer_label = if busy { opencode_i18n::t!("session.queue.steer") } else { opencode_i18n::t!("session.queue.send") };
     let steer = row()
         .key("steer")
@@ -507,19 +582,8 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
         .radius(4.0)
         .hover(p.hover)
         .press(p.pressed)
-        .on_press_tx(move |s: &mut H, tx: &mut Tx| {
-            // Smooth timeline flies the row into its bubble from the key it shows under, its
-            // prompt's as first queued (`row_key`), so a row edited since still launches.
-            if s.queue_flights(&ss) {
-                tx.motion(opencode_ui::roll::SLIDE);
-                tx.follow_edge();
-                tx.unclipped_flights();
-                if let Some(gate) = s.pending_launch_gate(&is) {
-                    tx.launch_gated(from.clone(), format!("u-{is}/bubble"), gate);
-                } else {
-                    tx.launch(from.clone(), format!("u-{is}/bubble"));
-                }
-            }
+        .on_press(move |s: &mut H, tx: &mut Tx| {
+            launch_row_steer(s, &ss, &from, &is, &target, tx);
             super::steer_queued(s, &ss, &is);
         })
         .child(icon(&ic::ARROW_UP, 16.0).color(p.icon_muted))
@@ -538,7 +602,8 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
         dim,
         &counts,
         row()
-            .key("edit")
+            .key(if st.editing { "edit-open" } else { "edit" })
+            .transition(rune::Transition::none())
             .role("button")
             .label(label)
             .self_start()
@@ -546,7 +611,7 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
             .min_w(0.0)
             // `rounded-sm`: the app's `--radius-sm` is 0.25rem.
             .radius(4.0)
-            .on_press_tx(move |s: &mut H, tx: &mut Tx| on_edit_press(s, &se, &ie, tx)),
+            .on_press(move |s: &mut H, tx: &mut Tx| on_edit_press(s, &se, &ie, tx)),
     )
     .child(marker(format!("edit-{}", st.index)));
     // `queue-panel.tsx:228-230`: `cursor-progress` while the message is being sent, `cursor-text`
@@ -562,28 +627,76 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
     // the row. A copy of the words draws in their place, running to the row's right padding; it
     // takes no input and says nothing to a screen reader, and gives way to the real words (bound
     // by the actions) on the same hover track that shows the actions.
-    let full = (shown != Shown::Always).then(|| {
-        let words = words_body(p, r, dim, &counts, row().self_start().shrink().min_w(0.0));
-        let full = row().key("full").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pl(2.0).pr(4.0).gap(8.0).center_y().inert().a11y_hidden().child(el().w(HANDLE_W)).child(line(p, r, &counts, words));
+    let full = (!transferring && shown != Shown::Always).then(|| {
+        let words = words_body(
+            p,
+            r,
+            dim,
+            &counts,
+            row().key("words").transition(rune::Transition::none()).self_start().shrink().min_w(0.0),
+        );
+        let full = row()
+            .key("full")
+            .transition(rune::Transition::none())
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pl(2.0)
+            .pr(if r.pending { 22.0 } else { 4.0 })
+            .gap(8.0)
+            .center_y()
+            .inert()
+            .a11y_hidden()
+            .child(el().w(HANDLE_W))
+            .child(line(p, r, &counts, words));
         if shown == Shown::OnHover { full.group_opacity(1.0, 0.0) } else { full }
     });
     let words = reveal(line(p, r, &counts, words));
-    let left = row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().child(handle::<H>(p, session, &r.id, ids, st.index, st.changing || r.pending)).child(words);
+    // The real words keep their layout, key and accessible name, but their ink gives way to the
+    // single preview in the air.
+    let words = if transferring { words.opacity(0.0).inert() } else { words };
+    let left = row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().child(handle::<H>(p, session, &r.id, ids, st.index, st.changing || r.pending || transferring)).child(words);
     let actions = if r.pending {
         // `Loader class="size-3.5 text-v2-text-text-faint"` (`queue-panel.tsx`).
-        row().key("actions").gap(4.0).center_y().child(rune_kit::Loader::new().size(14.0).color(p.faint).build(opencode_ui::palette::kit(p)))
+        row().key("actions").gap(4.0).center_y().child(rune_kit::Loader::new().size(14.0).color(p.faint).build(&opencode_ui::palette::kit(p)))
     } else {
         let mut actions = reveal(row().key("actions").gap(4.0).center_y());
         if !st.editing {
             actions = actions
                 .child(steer.child(marker(format!("steer-{}", st.index))))
-                .child(icon_button::<H>(p, "undo", opencode_i18n::t!("session.queue.undo"), &UNDO, 24.0, 16.0, move |s| super::undo_queued(s, &su, &iu)).child(marker(format!("undo-{}", st.index))));
+                .child(icon_button::<H>(p, "undo", opencode_i18n::t!("session.queue.undo"), &UNDO, 24.0, 16.0, move |s, _| super::undo_queued(s, &su, &iu)).child(marker(format!("undo-{}", st.index))));
         }
-        let actions = actions.child(icon_button::<H>(p, "remove", opencode_i18n::t!("session.queue.remove"), &XMARK, 24.0, 16.0, move |s| super::withdraw(s, &sr, &ir)).child(marker(format!("remove-{}", st.index))));
+        let actions = actions.child(icon_button::<H>(p, "remove", opencode_i18n::t!("session.queue.remove"), &XMARK, 24.0, 16.0, move |s, tx| super::withdraw(s, &sr, &ir, tx)).child(marker(format!("remove-{}", st.index))));
         // While another change runs or a row is dragged, the actions wait
         // (`pointer-events-none`, `disabled`).
         if st.changing || st.dragging { actions.inert() } else { actions }
     };
+    // The row's actions wait for the face to land, then fade in in place.
+    let actions = match &transfer {
+        Some(chrome) => actions.inert().live_opacity(super::transfer::chrome_fade(chrome)),
+        None => actions,
+    };
+    // The landing face: the same line at the row's final words inset, keyed where the Pending
+    // bubble's `Tx::launch_gated` sends it. It carries no input and no screen-reader name.
+    let face = transferring.then(|| {
+        let words = words_body(
+            p,
+            r,
+            dim,
+            &counts,
+            row().key("face-label").transition(rune::Transition::none()).self_start().shrink().min_w(0.0),
+        );
+        row()
+            .key("transfer-face")
+            .transition(rune::Transition::none())
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pl(2.0)
+            .pr(4.0)
+            .gap(8.0)
+            .center_y()
+            .inert()
+            .a11y_hidden()
+            .child(el().w(HANDLE_W))
+            .child(line(p, r, &counts, words))
+    });
     let row_el = row()
         .key(st.key)
         .role("listitem")
@@ -601,7 +714,8 @@ fn queue_row<H: QueueHost + 'static>(p: &Pal, session: &str, r: &QueueRow, ids: 
         .transition(rune::Transition::opacity().springs(rune::SpringPair::NONE))
         .children(full)
         .child(left)
-        .child(actions);
+        .child(actions)
+        .children(face);
     // The lifted row follows the pointer at 60% over the others, which step aside for it.
     if st.lifted {
         row_el.opacity(0.6).raise().offset(0.0, st.offset).offset_motion(rune::Anim::INSTANT)
@@ -617,6 +731,33 @@ fn line(p: &Pal, r: &QueueRow, counts: &str, words: El) -> El {
         line.child(text(counts.to_owned()).font(UI).color(p.muted))
     } else {
         line
+    }
+}
+
+/// Launches a queued strip row's flight into its promoted timeline steer target (or snaps via
+/// `tx.instant()` when smooth flights are off, Reduce Motion is on, or the timeline is detached).
+pub fn launch_row_steer(
+    host: &dyn QueueHost,
+    session: &str,
+    from: &str,
+    id: &str,
+    target: &str,
+    tx: &mut Tx,
+) {
+    // Smooth timeline flies the row into its bubble from the key it shows under, its prompt's as
+    // first queued (`row_key`), so a row edited since still launches.
+    if host.queue_flights(session) {
+        tx.animated();
+        tx.motion(opencode_ui::roll::SLIDE);
+        tx.follow_edge();
+        tx.unclipped_flights();
+        if let Some(gate) = host.pending_launch_gate(id) {
+            tx.launch_gated(from.to_owned(), target.to_owned(), gate);
+        } else {
+            tx.launch(from.to_owned(), target.to_owned());
+        }
+    } else {
+        tx.instant();
     }
 }
 

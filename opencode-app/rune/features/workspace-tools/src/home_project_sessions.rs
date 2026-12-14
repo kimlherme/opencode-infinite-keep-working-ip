@@ -4,7 +4,7 @@
 //! Home queries each checkout directory directly and merges the returned root sessions into the Home list.
 
 use opencode_kit::client::Server;
-use opencode_kit::model::{self, SessionInfo};
+use opencode_kit::model::SessionInfo;
 use opencode_kit::servers::ServerKey;
 use opencode_search::query::percent_encode;
 use rune::machine::{Attempt, Effects, Seq};
@@ -62,6 +62,9 @@ pub enum Event<'a> {
     /// Marks cached sessions for `server` stale (cancelling any stale in-flight fetch) so the
     /// next Home poll refetches from the server (`projectSessionsQuery` invalidation).
     Invalidate { server: &'a ServerKey },
+    /// Drops cached `Stale` sessions while off Home during periodic memory sweeps so up to
+    /// `HOME_SESSION_INDEX_LIMIT` `SessionInfo` rows are not retained indefinitely after leaving Home.
+    SweepOffHome,
 }
 
 pub enum Effect {
@@ -187,9 +190,9 @@ impl State {
                         if target.server == *server =>
                     {
                         if let Some(s) = sessions.iter_mut().find(|s| s.id == id)
-                            && s.title != title
+                            && &*s.title != title
                         {
-                            s.title = title.to_owned();
+                            s.title = Box::from(title);
                         }
                     }
                     _ => {}
@@ -218,6 +221,12 @@ impl State {
                     Effects::none()
                 }
             },
+            Event::SweepOffHome => {
+                if matches!(self, State::Stale { .. }) {
+                    *self = State::Idle;
+                }
+                Effects::none()
+            }
         }
     }
 
@@ -259,13 +268,56 @@ impl Default for ProjectSessions {
     }
 }
 
+impl Target {
+    fn estimated_bytes(&self) -> usize {
+        let mut total = self
+            .scope
+            .capacity()
+            .saturating_add(self.directories.capacity().saturating_mul(size_of::<String>()));
+        for dir in &self.directories {
+            total = total.saturating_add(dir.capacity());
+        }
+        total
+    }
+}
+
 impl ProjectSessions {
+    /// Approximate heap bytes retained by Home's selected-project session cache (`state` target
+    /// and `sessions` capacity, including stale/refreshing entries), deduplicating shared session
+    /// interner handles via `seen_bytes`.
+    pub fn estimated_bytes(
+        &self,
+        seen_bytes: &mut std::collections::HashSet<usize>,
+        session_bytes: fn(&SessionInfo, &mut std::collections::HashSet<usize>) -> usize,
+    ) -> usize {
+        let (target, sessions) = match &self.state {
+            State::Idle => return 0,
+            State::Loading { target, .. } | State::Failed { target } => (target, None),
+            State::Refreshing { target, sessions, .. }
+            | State::Loaded { target, sessions }
+            | State::Stale { target, sessions } => (target, Some(sessions)),
+        };
+        let mut total = target.estimated_bytes();
+        if let Some(sessions) = sessions {
+            total = total.saturating_add(sessions.capacity().saturating_mul(size_of::<SessionInfo>()));
+            for s in sessions {
+                total = total.saturating_add(session_bytes(s, seen_bytes));
+            }
+        }
+        total
+    }
+
     pub fn set_waker(&mut self, waker: Waker) {
         self.fetch = Latest::new(waker);
     }
 
     pub fn sessions_for(&self, scope: &str) -> &[SessionInfo] {
         self.state.sessions_for(scope)
+    }
+
+    /// True while an initial fetch for `scope` is in flight with no sessions cached yet.
+    pub fn is_loading(&self, scope: &str) -> bool {
+        self.loading_scope() == Some(scope)
     }
 
     /// Whether this cache currently tracks or holds sessions for `server`.
@@ -285,6 +337,19 @@ impl ProjectSessions {
     /// True when `leave_home` would change state or cancel an in-flight fetch.
     pub fn needs_leave_home(&self) -> bool {
         !matches!(self.state, State::Idle | State::Stale { .. })
+    }
+
+    /// True when [`Self::sweep_off_home`] would release cached `Stale` sessions.
+    pub fn has_stale_sessions(&self) -> bool {
+        matches!(self.state, State::Stale { .. })
+    }
+
+    /// Owning server of cached `Stale` sessions, if currently in `State::Stale`.
+    pub fn stale_server(&self) -> Option<&ServerKey> {
+        match &self.state {
+            State::Stale { target, .. } => Some(&target.server),
+            _ => None,
+        }
     }
 
     /// Drains a completed background fetch without requiring `&mut self`.
@@ -316,6 +381,16 @@ impl ProjectSessions {
         }
     }
 
+    /// Releases cached `Stale` sessions while off Home (`State::Stale -> State::Idle`).
+    /// Returns `true` when a `Stale` session list was dropped.
+    pub fn sweep_off_home(&mut self) -> bool {
+        if !self.has_stale_sessions() {
+            return false;
+        }
+        self.state.step(&mut self.seq, Event::SweepOffHome);
+        true
+    }
+
     /// Removes `ids` locally from `server`'s cached project sessions without starting a refetch.
     /// Returns `true` when at least one cached row was removed.
     pub fn remove(&mut self, server: &ServerKey, ids: &[String]) -> bool {
@@ -326,9 +401,9 @@ impl ProjectSessions {
 
     /// Updates a cached session's title in place on `server`. Returns `true` if it changed.
     pub fn rename(&mut self, server: &ServerKey, id: &str, title: &str) -> bool {
-        let changed = self.session(id).is_some_and(|s| s.title != title);
+        let changed = self.session(id).is_some_and(|s| &*s.title != title);
         self.state.step(&mut self.seq, Event::Renamed { server, id, title });
-        changed && self.session(id).is_some_and(|s| s.title == title)
+        changed && self.session(id).is_some_and(|s| &*s.title == title)
     }
 
     /// Marks `server`'s cached project sessions stale and cancels any stale in-flight fetch so
@@ -342,7 +417,7 @@ impl ProjectSessions {
     }
 
     /// Polls in-flight results and syncs the target to the currently selected Home project.
-    /// Returns `true` when loaded sessions changed.
+    /// Returns `true` when loaded sessions or loading state changed.
     pub fn poll(&mut self, target: Option<Target>, connected: bool, server: Option<Server>) -> bool {
         let fetched = self.fetch.take();
         self.poll_with(fetched, target, connected, server)
@@ -356,6 +431,7 @@ impl ProjectSessions {
         connected: bool,
         server: Option<Server>,
     ) -> bool {
+        let before_loading = self.loading_scope().map(str::to_owned);
         let mut changed = false;
         if let Some((attempt, sessions)) = fetched {
             let before_len = self.current_len();
@@ -374,7 +450,14 @@ impl ProjectSessions {
                 }
             }
         }
-        changed
+        changed || before_loading.as_deref() != self.loading_scope()
+    }
+
+    fn loading_scope(&self) -> Option<&str> {
+        match &self.state {
+            State::Loading { target, .. } => Some(target.scope.as_str()),
+            _ => None,
+        }
     }
 
     fn current_len(&self) -> Option<usize> {
@@ -385,28 +468,33 @@ impl ProjectSessions {
     }
 }
 
-fn fetch_dir_sessions(server: &Server, dir: &str) -> Option<Vec<SessionInfo>> {
+fn dir_sessions_path(dir: &str) -> String {
     // Matches `projectSessionsQuery` (`packages/app/src/home/sessions/queries.ts:69-84`),
     // plus `archived=false` so archived sessions cannot crowd active ones out of the limit.
-    let path = format!(
+    format!(
         "/api/session?directory={}&parentID=null&archived=false&limit={HOME_SESSION_INDEX_LIMIT}&order=desc",
         percent_encode(dir),
-    );
-    server
-        .get(&path)
-        .ok()
-        .map(|v| model::parse_sessions(&v).into_iter().filter(|s| s.parent.is_none() && s.archived.is_none()).collect())
+    )
 }
 
-/// Fetches checkout directories concurrently on native (`Promise.allSettled` in
-/// `packages/app/src/home/sessions/queries.ts:58-82`) and sequentially on `wasm32`.
+fn fetch_dir_sessions(server: &Server, path: &str) -> Option<Vec<SessionInfo>> {
+    server
+        .fetch_sessions(path)
+        .ok()
+        .map(|list| list.into_iter().filter(|s| s.parent.is_none() && !s.is_archived()).collect())
+}
+
+/// Fetches checkout directories concurrently (`Promise.allSettled` in
+/// `packages/app/src/home/sessions/queries.ts:132-139`): scoped threads on native and
+/// `Server::start_gets` pre-flight fan-out on `wasm32`.
 fn fetch_project_sessions(server: &Server, dirs: &[String]) -> Option<Vec<SessionInfo>> {
+    let paths: Vec<String> = dirs.iter().map(String::as_str).map(dir_sessions_path).collect();
     let mut out = Vec::new();
     let mut any_ok = false;
     #[cfg(not(target_arch = "wasm32"))]
-    if dirs.len() > 1 {
+    if paths.len() > 1 {
         let results: Vec<Option<Vec<SessionInfo>>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = dirs.iter().map(|dir| scope.spawn(move || fetch_dir_sessions(server, dir))).collect();
+            let handles: Vec<_> = paths.iter().map(|path| scope.spawn(move || fetch_dir_sessions(server, path))).collect();
             handles.into_iter().map(|h| h.join().ok().flatten()).collect()
         });
         for list in results.into_iter().flatten() {
@@ -415,8 +503,44 @@ fn fetch_project_sessions(server: &Server, dirs: &[String]) -> Option<Vec<Sessio
         }
         return any_ok.then_some(out);
     }
-    for dir in dirs {
-        if let Some(list) = fetch_dir_sessions(server, dir) {
+    #[cfg(target_arch = "wasm32")]
+    if paths.len() > 1 {
+        let mut remaining: Vec<&str> = paths.iter().map(String::as_str).collect();
+        server.start_gets(&remaining);
+        // Drain every already-completed `start_gets` response (`gets_in`) before awaiting any
+        // still-in-flight worktree so a slow worktree never causes faster prefetches to age out of
+        // `ureq-web`'s `STARTED_KEEP` window while blocking on it.
+        while !remaining.is_empty() {
+            let mut pending = Vec::with_capacity(remaining.len());
+            let mut drained_ready = false;
+            for path in remaining {
+                if server.gets_in(&[path]) {
+                    drained_ready = true;
+                    if let Some(list) = fetch_dir_sessions(server, path) {
+                        any_ok = true;
+                        out.extend(list);
+                    }
+                } else {
+                    pending.push(path);
+                }
+            }
+            if !drained_ready {
+                let mut iter = pending.into_iter();
+                if let Some(path) = iter.next()
+                    && let Some(list) = fetch_dir_sessions(server, path)
+                {
+                    any_ok = true;
+                    out.extend(list);
+                }
+                remaining = iter.collect();
+            } else {
+                remaining = pending;
+            }
+        }
+        return any_ok.then_some(out);
+    }
+    for path in &paths {
+        if let Some(list) = fetch_dir_sessions(server, path) {
             any_ok = true;
             out.extend(list);
         }

@@ -1,6 +1,6 @@
 // Desktop's built-in Updater plugin (`packages/gui-plugins/src/updater`, `renderer.tsx`): the
 // Update pill in the titlebar or the sidebar's footer while an update is ready or installing,
-// Preferences > Updates (Release notes, Check for updates), the hidden Check for Updates…
+// Preferences > Updates (Release notes, Check for updates), the palette's Check for Updates…
 // command, and the checking, up-to-date, Update Ready, Update Available and Request failed
 // toasts of a check the user asked for (`actions.tsx`), Settings > What's new in builds that
 // carry their notes, and What's New after an update. The host's updater does the work
@@ -8,9 +8,18 @@
 
 const plugin = require("@opencode/plugin");
 const machine = require("./machine");
-const action = require("./action");
-const whatsnew = require("./whatsnew");
-const view = require("./view");
+let _action = null;
+function getAction() {
+    return _action || (_action = require("./action.js"));
+}
+let _whatsnew = null;
+function getWhatsNew() {
+    return _whatsnew || (_whatsnew = require("./whatsnew.js"));
+}
+let _view = null;
+function getView() {
+    return _view || (_view = require("./view.js"));
+}
 
 module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
@@ -23,6 +32,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Http = ctx.GetService("Http");
     const Images = ctx.GetService("Images");
     const Theme = ctx.GetService("Theme");
+    const Commands = ctx.GetService("Commands");
     const releaseNotes = Store.Value("releaseNotes", { enabled: true });
     const autoCheck = Store.Value("autoCheck", { enabled: true });
     const installOnQuit = Store.Value("installOnQuit", { enabled: false });
@@ -175,7 +185,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
             return {
                 label: I18n.T("status.label"),
-                title: I18n.T(action(state, windowState).label),
+                title: I18n.T(getAction()(state, windowState).label),
                 busy: phase === "installing",
             };
         },
@@ -185,16 +195,44 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     const isDesktop = App.Platform !== "web";
-    // Linux builds open external package download links via xdg-open and never stage in-app updates.
-    const supportsInstallOnQuit = App.Platform === "macos" || App.Platform === "windows";
+    const supportsInstallOnQuit = isDesktop;
     const settingsEntries = [{ id: "settings-release-notes", title: I18n.T("releaseNotes.title") }];
     if (isDesktop) {
         settingsEntries.push({ id: "settings-auto-check", title: I18n.T("autoCheck.title") });
-    }
-    if (supportsInstallOnQuit) {
         settingsEntries.push({ id: "settings-install-on-quit", title: I18n.T("installOnQuit.title") });
     }
     settingsEntries.push({ id: "settings-check-updates", title: I18n.T("check.title") });
+
+    // A download or staging step under way, in concise words for the Check for updates row:
+    // version and transferred MB (or the staging step) without repeating the button's verb or
+    // percent. `null` while idle or checking (when the button's spinner carries the status).
+    function progressLine(state) {
+        if (!state || state.phase === "checking") {
+            return null;
+        }
+        // Behind a ready update, a newer release stages: name that one.
+        const staging = state.stagingVersion || state.version || "";
+        const versionLabel = staging ? I18n.T("toast.staging.description", { version: staging }) : "";
+        const stage = state.stage;
+        if (!stage) {
+            return state.phase === "downloading" && versionLabel ? versionLabel : null;
+        }
+        if (stage === "downloading" && state.totalBytes) {
+            const mb = (bytes) => (bytes / 1000000).toFixed(1);
+            const bytes = I18n.T("row.downloading.bytes", {
+                done: mb(state.bytesDownloaded || 0),
+                total: mb(state.totalBytes),
+            });
+            return versionLabel ? `${versionLabel} · ${bytes}` : bytes;
+        }
+        if (stage === "patching" || stage === "unpacking") {
+            return versionLabel ? `${I18n.T("toast.applying.title")} · ${versionLabel}` : I18n.T("toast.applying.title");
+        }
+        if (stage === "verifying") {
+            return versionLabel ? `${I18n.T("toast.verifying.title")} · ${versionLabel}` : I18n.T("toast.verifying.title");
+        }
+        return null;
+    }
 
     ctx.AddSettingsPage({
         id: "updates",
@@ -203,17 +241,19 @@ module.exports = plugin.defineWindow((ctx) => {
         entries: settingsEntries,
         render(v) {
             const state = Updater.State();
-            const current = action(state, windowState);
-            const enabled = asObject(releaseNotes.Get()).enabled !== false;
+            const current = getAction()(state, windowState);
+            const line = progressLine(state);
+            const busy = state != null && (state.phase === "checking" || state.phase === "downloading" || state.phase === "installing");
+            const enabled = boolPref(releaseNotes.Get(), true);
             const updaterDisabled = state == null || state.phase === "disabled";
             const installOnQuitDisabled = updaterDisabled || state.phase === "download-required";
             const autoCheckOn = boolPref(autoCheck.Get(), true);
-            const quitOn = asObject(installOnQuit.Get()).enabled === true;
+            const quitOn = boolPref(installOnQuit.Get(), false);
             return v.Memo(
                 "updates",
-                `${current.label}:${current.description || ""}:${current.run || ""}:${enabled}:${updaterDisabled}:${installOnQuitDisabled}:${autoCheckOn}:${quitOn}:${changed.Version()}:${I18n.Locale().id}`,
+                `${current.label}:${current.description || ""}:${current.run || ""}:${enabled}:${updaterDisabled}:${installOnQuitDisabled}:${autoCheckOn}:${quitOn}:${changed.Version()}:${I18n.Locale().id}:${line || ""}:${busy}`,
                 () =>
-                    view.section(I18n, v, {
+                    getView().section(I18n, v, {
                         releaseNotes: enabled,
                         showAutoCheck: isDesktop,
                         showInstallOnQuit: supportsInstallOnQuit,
@@ -223,6 +263,8 @@ module.exports = plugin.defineWindow((ctx) => {
                         installOnQuitDisabled,
                         label: current.label,
                         description: current.description,
+                        progressLine: line,
+                        busy,
                         // Disabled while the action runs, or with no updater in this build.
                         enabled: current.run != null && state != null,
                         toggle(on) {
@@ -235,7 +277,11 @@ module.exports = plugin.defineWindow((ctx) => {
                             installOnQuit.Set({ enabled: on });
                         },
                         run() {
-                            const run = action(Updater.State(), windowState).run;
+                            const run = getAction()(Updater.State(), windowState).run;
+                            // The host runs a check with its own progress toast, as the app menu's.
+                            if (run === "check" && Commands.Run("updater.check")) {
+                                return;
+                            }
                             if (run) {
                                 act(run);
                             }
@@ -245,10 +291,10 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
+    // In the palette too: the host runs it, with its progress toast (`Commands.Run`).
     ctx.AddCommand({
         id: "check",
         title: I18n.T("menu.check"),
-        hidden: true,
         run() {
             act("check");
         },
@@ -279,31 +325,49 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     });
 
-    let highlightIndex = 0;
     ctx.AddDialog({
         id: "release",
-        size: "large",
+        title: I18n.T("releaseNotes.title"),
+        size: "tall",
         render(v, props) {
             const data = props.data || {};
-            const highlights = data.highlights || [];
-            // The shown feature's picture landing or failing, or its video failing, rebuilds the dialog.
-            const feature = highlights[highlightIndex];
-            const media = feature && feature.media;
-            const picture =
-                media && media.type === "image"
-                    ? Images.State(Images.Load(media.src)).status
-                    : media && media.type === "video" && Images.VideoFailed(media.src)
-                      ? "failed"
-                      : "";
+            const highlights = Array.isArray(data.highlights) ? data.highlights : [];
+            // Any highlight's picture landing or failing, or its video failing, rebuilds the dialog.
+            const mediaStates = [];
+            const failedMedia = {};
+            const itemsKey = [];
+            for (let i = 0; i < highlights.length; i++) {
+                const feature = highlights[i];
+                const media = feature && feature.media;
+                itemsKey.push(`${(feature && feature.title) || ""}\u001e${(feature && feature.description) || ""}\u001e${(media && media.type) || ""}\u001e${(media && media.src) || ""}\u001e${(media && media.alt) || ""}`);
+                if (!media) {
+                    continue;
+                }
+                if (media.type === "image") {
+                    const status = Images.State(Images.Load(media.src)).status;
+                    mediaStates.push(`${i}:${status}`);
+                    if (status === "failed") {
+                        failedMedia[i] = true;
+                    }
+                } else if (media.type === "video") {
+                    const failed = Images.VideoFailed(media.src);
+                    mediaStates.push(`${i}:${failed ? "failed" : "ok"}`);
+                    if (failed) {
+                        failedMedia[i] = true;
+                    }
+                }
+            }
             const dark = Theme.IsDark();
-            return v.Memo("release-dialog", `${highlightIndex}:${picture}:${dark}:${I18n.Locale().id}`, () =>
-                view.highlights(I18n, v, {
+            const hidden = !boolPref(releaseNotes.Get(), true);
+            const memoKey = `${highlights.length}:${itemsKey.join("\u001f")}:${mediaStates.join(",")}:${hidden}:${dark}:${I18n.Locale().id}`;
+            return v.Memo("release-dialog", memoKey, () =>
+                getView().highlights(I18n, v, {
                     highlights,
-                    index: highlightIndex,
+                    failedMedia,
                     dark,
-                    go(i) {
-                        highlightIndex = i;
-                        changed.Fire();
+                    hidden,
+                    setHidden(hide) {
+                        releaseNotes.Set({ enabled: !hide });
                     },
                     close() {
                         Dialog.Close();
@@ -317,25 +381,46 @@ module.exports = plugin.defineWindow((ctx) => {
         },
     });
 
-    // What's New after an update (`whats-new-machine.ts`).
+    // What's New after an update (`whats-new-machine.ts`). Skip loading `whatsnew.js` on
+    // unchanged versions, first runs, disabled release notes, and dev builds (same transition as
+    // `whatsnew.init`).
+    const currentVersion = typeof App.Version === "string" && App.Version.trim() !== "" ? App.Version.trim() : null;
     const previous = asObject(seen.Get());
-    let [whatsState, startEffects] = whatsnew.init({
-        version: App.Version,
-        previousVersion: typeof previous.version === "string" ? previous.version : null,
-        enabled: asObject(releaseNotes.Get()).enabled !== false,
-    });
+    const previousVersion = typeof previous.version === "string" && previous.version.trim() !== "" ? previous.version.trim() : null;
+    const previousTag = typeof previous.tag === "string" && previous.tag.trim() !== "" ? previous.tag.trim() : null;
+    const notesEnabled = boolPref(releaseNotes.Get(), true);
+    let whatsState;
+    let startEffects;
+    if (!currentVersion || previousVersion === currentVersion) {
+        whatsState = { status: "done" };
+        startEffects = [];
+    } else if (!previousVersion || !notesEnabled || App.Channel === "dev" || getWhatsNew().isDevVersion(currentVersion)) {
+        whatsState = { status: "done" };
+        startEffects = [{ type: "mark-seen", version: currentVersion, tag: previousTag }];
+    } else {
+        [whatsState, startEffects] = getWhatsNew().init({
+            version: currentVersion,
+            previousVersion,
+            previousTag,
+            enabled: notesEnabled,
+            channel: App.Channel,
+        });
+    }
     let timer = null;
 
     function runWhatsNew(effect) {
         if (effect.type === "mark-seen") {
-            seen.Set({ version: effect.version });
+            const next = { version: effect.version };
+            if (typeof effect.tag === "string" && effect.tag !== "") {
+                next.tag = effect.tag;
+            }
+            seen.Set(next);
         } else if (effect.type === "abort-load") {
             if (timer) {
                 task.cancel(timer);
                 timer = null;
             }
         } else if (effect.type === "open") {
-            highlightIndex = 0;
             Dialog.Open("release", { highlights: effect.content.highlights });
         } else if (effect.type === "load") {
             timer = task.delay(effect.timeout, () => {
@@ -344,8 +429,9 @@ module.exports = plugin.defineWindow((ctx) => {
             });
             task.spawn(async () => {
                 try {
+                    const wn = getWhatsNew();
                     const res = await Http.FetchAsync({
-                        url: whatsnew.CHANGELOG_URL,
+                        url: wn.CHANGELOG_URL,
                         headers: { Accept: "application/json" },
                         timeout: effect.timeout,
                     });
@@ -353,10 +439,13 @@ module.exports = plugin.defineWindow((ctx) => {
                         dispatchWhatsNew({ type: "load.failed" });
                         return;
                     }
+                    const resolved = wn.resolve(res.json, effect.version, effect.previousVersion, effect.previousTag);
                     dispatchWhatsNew({
                         type: "loaded",
+                        tag: resolved.tag,
+                        published: resolved.published,
                         content: {
-                            highlights: whatsnew.highlights(res.json, effect.version, effect.previousVersion),
+                            highlights: resolved.highlights,
                         },
                     });
                 } catch (_err) {
@@ -367,7 +456,10 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function dispatchWhatsNew(event) {
-        const [next, effects] = whatsnew.transition(whatsState, event);
+        if (whatsState.status === "done") {
+            return;
+        }
+        const [next, effects] = getWhatsNew().transition(whatsState, event);
         whatsState = next;
         for (const effect of effects) {
             runWhatsNew(effect);
@@ -379,7 +471,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     // Turning release notes off while the notes load means they never open.
     releaseNotes.Changed.Connect(() => {
-        if (whatsState.status === "loading" && asObject(releaseNotes.Get()).enabled === false) {
+        if (whatsState.status === "loading" && !boolPref(releaseNotes.Get(), true)) {
             dispatchWhatsNew({ type: "disabled" });
         }
     });

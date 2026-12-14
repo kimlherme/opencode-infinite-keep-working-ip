@@ -2,34 +2,30 @@
 
 pub use opencode_feature_review::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 mod stories;
 
 use opencode_code_view::ExpandMode;
 use opencode_kernel::{Feature, KernelBuilder, Slot};
-use opencode_kit::client::Server;
-use opencode_kit::wire_error::WireError;
 use rune::time::Instant;
 use rune::Tx;
 use rune_kit::diff::DiffMode;
 use serde_json::Value;
 
-use crate::jobs::Apply;
-use crate::{App, Route, Source};
+use crate::{App, Route};
 
 pub(crate) static REVIEW: Slot<ReviewPane> = Slot::new();
 
 impl ReviewHost for App {
-    fn review(&self) -> &ReviewPane {
-        self.kernel.slots.get(&REVIEW)
+    crate::kernel::impl_app_slot_methods!(REVIEW => get: review, mut: review_mut -> ReviewPane);
+    crate::kernel::delegate_app_host_methods!(
+        session_directory, live_server_ref, server_label_active, format_wire_error_user,
+    );
+    crate::kernel::forward_app_methods! {
+        fn review_shown(&self) -> bool;
+        fn review_surface_visible(&self) -> bool;
     }
-
-    fn review_mut(&mut self) -> &mut ReviewPane {
-        self.kernel.slots.get_mut(&REVIEW)
-    }
-
-    fn session_directory(&self, sid: &str) -> Option<&str> {
-        self.session(sid).map(|s| s.directory.as_str())
-    }
+    crate::kernel::impl_app_spawn_reply_job!(ReviewJob, execute_job, apply_reply);
 
     fn session_project_root(&self, sid: &str) -> Option<String> {
         let info = self.session(sid)?;
@@ -56,13 +52,6 @@ impl ReviewHost for App {
         Some(info.directory.clone())
     }
 
-    fn live_server(&self) -> Option<&Server> {
-        match &*self.source {
-            Source::Live { server, .. } => Some(server),
-            Source::Fixture => None,
-        }
-    }
-
     fn fixture_root(&self) -> Option<&Value> {
         Some(&self.fixture_run.fixture)
     }
@@ -71,25 +60,12 @@ impl ReviewHost for App {
         crate::plugin_host::native::diff::stored_review_mode(self, sid)
     }
 
-    fn review_shown(&self) -> bool {
-        App::review_shown(self)
-    }
-
     fn should_refresh_on_poll(&self) -> bool {
         App::review_shown(self) || self.fixture_run.stage.is_some()
     }
 
     fn wrap_lines(&self) -> bool {
         self.settings.mobile_diff_wrap
-    }
-
-    fn server_label(&self) -> String {
-        crate::servers::runtime::label(crate::servers::runtime::active(self))
-    }
-
-    fn format_wire_error(&self, what: &str, error: &WireError) -> String {
-        let server = self.server_label();
-        crate::errors::UserError::from_wire(what, &server, error).description()
     }
 
     fn show_review_tab(&mut self, sid: &str, focus_panel: bool, tx: &mut Tx) {
@@ -114,13 +90,6 @@ impl ReviewHost for App {
         self.open_link(sid, None, path, tx);
     }
 
-    fn spawn_job(&mut self, job: ReviewJob) {
-        self.job(move |srv| {
-            let reply = execute_job(srv, job);
-            Box::new(move |s: &mut App, tx: &mut Tx| apply_reply(s, reply, tx)) as Apply
-        });
-    }
-
     fn trace_review_asked(&self, sid: &str, revision: u64) {
         crate::files::trace::review_asked(sid, revision);
     }
@@ -137,9 +106,46 @@ impl App {
         show(self, sid, tx);
     }
 
-    /// The changes show somewhere: the side region open, or a narrow window's Changes view.
+    /// A review summary or diff surface is active: the side region is open (so the Review tab
+    /// badge, `+` menu, or `Files` git indicators may read summary counts) or a Review diff surface
+    /// (`review:changes`, narrow Changes, or a visible plugin `ui.diffView`) is visible on screen.
     pub fn review_shown(&self) -> bool {
-        self.side_open() || (self.narrow() && self.narrow_view().starts_with("review"))
+        self.side_open() || self.review_surface_visible()
+    }
+
+    fn builtin_review_visible(&self) -> bool {
+        if !self.narrow() {
+            if self.side_tab_visible(REVIEW_KEY) {
+                return true;
+            }
+            // In normal wide mode with an initialized `SessionSideState`, `side_tab_visible` is
+            // already authoritative; only fall back to `is_review_active()` -> `resolve_side_region()`
+            // for fixture runs or sessions whose side state has not been materialized yet.
+            let needs_fallback = self.fixture_run.stage.is_some()
+                || self.panel_session_id().is_some_and(|sid| {
+                    !self
+                        .kernel
+                        .slots
+                        .untracked(&crate::panels::SIDE)
+                        .sessions
+                        .contains_key(sid)
+                });
+            return needs_fallback && self.side_open() && self.is_review_active();
+        }
+        self.narrow_view().starts_with("review")
+            || rune::Tracked::untracked(&self.layout)
+                .narrow
+                .more
+                .drawn_view()
+                .is_some_and(|v| v.starts_with("review"))
+    }
+
+    /// Review-specific visibility: true when the built-in Review tab is open in a wide pane,
+    /// narrow Changes (or its More drawer view) is shown, or any currently visible plugin surface
+    /// renders `ui.diffView` over a session `DiffDocument`.
+    pub fn review_surface_visible(&self) -> bool {
+        self.builtin_review_visible()
+            || crate::plugin_host::native::diff::has_visible_diff_view(self)
     }
 
     pub fn is_review_active(&self) -> bool {
@@ -154,7 +160,11 @@ impl App {
     }
 
     pub fn ensure_session_review(&mut self, session_id: &str) {
-        ensure_session(self, session_id);
+        if self.review_surface_visible() {
+            ensure_session(self, session_id);
+        } else {
+            ensure_session_summary(self, session_id);
+        }
     }
 
     pub fn prefetch_review_vcs(&mut self, directory: &str) {
@@ -180,6 +190,10 @@ impl App {
 
     pub fn set_review_diff_mode(&mut self, mode: DiffMode) {
         set_diff_mode(self, mode);
+    }
+
+    pub fn set_review_pane_width(&mut self, sid: &str, width: f32) -> bool {
+        set_pane_width(self, sid, width)
     }
 
     pub fn set_review_expand_mode(&mut self, mode: ExpandMode) {
@@ -215,6 +229,59 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RehydrateCheckStamp {
+    side: (u64, u64),
+    review: (u64, u64),
+    route: (u64, u64),
+    layout: (u64, u64),
+    plugins: (u64, u64),
+    popup: (u64, u64),
+    sessions: (u64, u64),
+    source: (u64, u64),
+    settings_pages: (u64, u64),
+    plugin_renders: u64,
+    plugin_epoch: u64,
+    contrib_epoch: u64,
+    flags: u8,
+}
+
+#[derive(Default)]
+struct RehydrateCheckCache(std::cell::Cell<Option<RehydrateCheckStamp>>);
+
+static REVIEW_REHYDRATE_STAMP: Slot<RehydrateCheckCache> = Slot::new();
+
+#[inline]
+fn rehydrate_check_stamp(s: &App) -> RehydrateCheckStamp {
+    use rune::Tracked;
+    let slots = &s.kernel.slots;
+    let active_has_dir = s
+        .active_session_id()
+        .is_some_and(|sid| s.session_untracked(sid).is_some_and(|i| !i.directory.is_empty()));
+    let flags = u8::from(s.narrow())
+        | (u8::from(s.settings_open()) << 1)
+        | (u8::from(s.fixture_run.stage.is_some()) << 2)
+        | (u8::from(active_has_dir) << 3);
+    RehydrateCheckStamp {
+        side: crate::panels::structural_version(s),
+        review: (slots.cell_id(&REVIEW), slots.version(&REVIEW)),
+        route: (Tracked::id(&s.route), Tracked::version(&s.route)),
+        layout: (Tracked::id(&s.layout), Tracked::version(&s.layout)),
+        plugins: (Tracked::id(&s.plugins), Tracked::version(&s.plugins)),
+        popup: (Tracked::id(&s.popup), Tracked::version(&s.popup)),
+        sessions: crate::session_cost::sessions_structural_version(s),
+        source: (Tracked::id(&s.source), Tracked::version(&s.source)),
+        settings_pages: slots
+            .try_tracked(&crate::settings::SETTINGS_PAGES)
+            .map_or((0, 0), |t| (Tracked::id(t), Tracked::version(t))),
+        // `plugin_host::ui::surfaces` bumps `plugins.renders` whenever a render updates `half.reads`.
+        plugin_renders: Tracked::untracked(&s.plugins).renders.get(),
+        plugin_epoch: crate::plugin_host::epoch(),
+        contrib_epoch: crate::plugin_host::contrib::epoch(),
+        flags,
+    }
+}
+
 /// Kernel feature registration for the Review changes engine.
 pub struct ReviewFeature;
 
@@ -225,10 +292,48 @@ impl Feature<App> for ReviewFeature {
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&REVIEW);
-        builder.add_setup("review.waker", |s, w| s.kernel.slots.get_mut(&REVIEW).set_waker(w));
+        builder.register_slot(&REVIEW_REHYDRATE_STAMP);
+        builder.add_setup("review.waker", |s, w| {
+            opencode_code_view::register_syntax_waker(w.clone());
+            s.kernel.slots.get_mut(&REVIEW).set_waker(w);
+        });
         // Precaution: `panels.poll` reconciles side tabs before native panel polls run.
         builder
-            .schedule(crate::tick::stage::REACT_PANELS, "review.poll", |s, _, tx| poll(s, tx))
+            .schedule(crate::tick::stage::REACT_PANELS, "review.poll", |s, _, tx| {
+                let mut changed = poll(s, tx);
+                let needs_rehydrate = s
+                    .kernel
+                    .slots
+                    .try_untracked(&REVIEW)
+                    .is_some_and(ReviewPane::needs_rehydrate_check);
+                if needs_rehydrate {
+                    let stamp = rehydrate_check_stamp(s);
+                    let skip = s
+                        .kernel
+                        .slots
+                        .try_untracked(&REVIEW_REHYDRATE_STAMP)
+                        .is_some_and(|c| c.0.get() == Some(stamp));
+                    if !skip {
+                        for sid in crate::plugin_host::native::diff::visible_diff_session_ids(s) {
+                            changed |= rehydrate_if_reclaimed(s, &sid, tx);
+                        }
+                        if s.builtin_review_visible()
+                            && let Some(sid) = s.active_session_id().map(str::to_owned)
+                        {
+                            changed |= rehydrate_if_reclaimed(s, &sid, tx);
+                        }
+                        let post = rehydrate_check_stamp(s);
+                        if let Some(c) = s.kernel.slots.try_untracked(&REVIEW_REHYDRATE_STAMP) {
+                            c.0.set(Some(post));
+                        }
+                    }
+                } else if let Some(c) = s.kernel.slots.try_untracked(&REVIEW_REHYDRATE_STAMP)
+                    && c.0.get().is_some()
+                {
+                    c.0.set(None);
+                }
+                changed
+            })
             .after("panels.poll");
     }
 }

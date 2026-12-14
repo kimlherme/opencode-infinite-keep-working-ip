@@ -2,22 +2,110 @@
 
 pub use opencode_feature_inbox::queue::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 mod story;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use opencode_feature_inbox::send_failed::SendFailedHost;
 use opencode_kernel::{EscapeLayer, Feature, KernelBuilder, Slot};
 use opencode_kit::client::{PathAttachment, Prompt, Write};
-use opencode_kit::model::{Attachment, Delivery, Inbox, InboxItem, PromptComment, Transcript};
+#[cfg(not(target_arch = "wasm32"))]
+use opencode_kit::model::InboxItem;
+use opencode_kit::model::{Attachment, Delivery, Inbox, PromptComment, Transcript};
+use opencode_kit::servers::ServerKey;
 use opencode_kit::wire_error::WireError;
 use rune::{KeyEvent, TextEdit, Tx};
 
 use crate::{App, Route, Source};
 
-pub(crate) static QUEUE_OPS: Slot<HashMap<String, machine::Queue>> = Slot::new();
-static QUEUE_DRAG: Slot<drag::Drag> = Slot::new();
-static QUEUE_RUNS: Slot<run::Runs> = Slot::new();
+/// Per-server queue state machines so `Half::swap` / `with_server` checkouts never mix sessions
+/// across active and parked servers.
+#[derive(Default)]
+pub(crate) struct ServerQueues {
+    by_server: HashMap<ServerKey, HashMap<String, machine::Queue>>,
+    empty: HashMap<String, machine::Queue>,
+    /// Window-scoped deadline currently armed under `QUEUE_TIMERS_WAKE_KEY`.
+    armed_wake: Cell<Option<f64>>,
+}
+
+impl ServerQueues {
+    pub(crate) fn for_server(&self, server: &ServerKey) -> &HashMap<String, machine::Queue> {
+        self.by_server.get(server).unwrap_or(&self.empty)
+    }
+
+    fn for_server_mut(&mut self, server: ServerKey) -> &mut HashMap<String, machine::Queue> {
+        self.by_server.entry(server).or_default()
+    }
+
+    pub(crate) fn has(&self, app: &App, session: &str) -> bool {
+        self.for_server(app.checkout.active_untracked()).contains_key(session)
+    }
+
+    pub(crate) fn edit_any(&self, session: &str) -> Option<&machine::Edit> {
+        self.by_server.values().find_map(|m| m.get(session).and_then(machine::Queue::edit))
+    }
+
+    fn server_editing(&self, session: &str) -> Option<ServerKey> {
+        self.by_server
+            .iter()
+            .find(|(_, m)| m.get(session).is_some_and(|q| q.editing().is_some()))
+            .map(|(k, _)| k.clone())
+    }
+
+    fn servers_with_edits(&self) -> Vec<ServerKey> {
+        self.by_server
+            .iter()
+            .filter(|(_, m)| m.values().any(|q| q.editing().is_some()))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct ServerDrags {
+    by_server: HashMap<ServerKey, drag::Drag>,
+    empty: drag::Drag,
+}
+
+#[derive(Default)]
+struct ServerRuns {
+    by_server: HashMap<ServerKey, run::Runs>,
+    empty: run::Runs,
+}
+
+pub(crate) static QUEUE_OPS: Slot<ServerQueues> = Slot::new();
+static QUEUE_DRAG: Slot<ServerDrags> = Slot::new();
+static QUEUE_RUNS: Slot<ServerRuns> = Slot::new();
+/// Stories hold a fixture's queue reply to show a change the server has not answered yet.
+static QUEUE_HOLD: Slot<bool> = Slot::new();
+
+/// Parked-server readiness probe for queue operation bounds and post-landing descent cleanup.
+pub(crate) fn parked_readiness(
+    s: &App,
+    key: &ServerKey,
+    now: f64,
+    now_inst: rune::time::Instant,
+) -> crate::tick::ParkedReadiness {
+    use crate::tick::ParkedReadiness;
+    let Some(ops) = s.kernel.slots.try_untracked(&QUEUE_OPS) else {
+        return ParkedReadiness::Idle;
+    };
+    let mut out = ParkedReadiness::Idle;
+    for q in ops.for_server(key).values() {
+        if q.has_unsettled_descent() {
+            return ParkedReadiness::ReadyNow;
+        }
+        if let Some(due) = q.wake_due() {
+            out = out.merge(ParkedReadiness::from_clock_due(due, now, now_inst));
+            if out.is_ready() {
+                return out;
+            }
+        }
+    }
+    out
+}
 
 impl QueueHost for App {
     fn inboxes(&self) -> &HashMap<String, Inbox> {
@@ -37,35 +125,64 @@ impl QueueHost for App {
     }
 
     fn queue_ops(&self) -> &HashMap<String, machine::Queue> {
-        self.kernel.slots.get(&QUEUE_OPS)
+        self.kernel.slots.get(&QUEUE_OPS).for_server(self.checkout.active_untracked())
     }
 
     fn queue_ops_mut(&mut self) -> &mut HashMap<String, machine::Queue> {
-        self.kernel.slots.get_mut(&QUEUE_OPS)
+        let key = self.checkout.active_untracked().clone();
+        self.kernel.slots.get_mut(&QUEUE_OPS).for_server_mut(key)
     }
 
     fn queue_drag(&self) -> &drag::Drag {
-        self.kernel.slots.get(&QUEUE_DRAG)
+        let drag = self.kernel.slots.get(&QUEUE_DRAG);
+        drag.by_server.get(self.checkout.active_untracked()).unwrap_or(&drag.empty)
     }
 
     fn queue_drag_mut(&mut self) -> &mut drag::Drag {
-        self.kernel.slots.get_mut(&QUEUE_DRAG)
+        let key = self.checkout.active_untracked().clone();
+        self.kernel.slots.get_mut(&QUEUE_DRAG).by_server.entry(key).or_default()
     }
 
     fn queue_runs(&self) -> &run::Runs {
-        self.kernel.slots.get(&QUEUE_RUNS)
+        let runs = self.kernel.slots.get(&QUEUE_RUNS);
+        runs.by_server.get(self.checkout.active_untracked()).unwrap_or(&runs.empty)
     }
 
     fn queue_runs_mut(&mut self) -> &mut run::Runs {
-        self.kernel.slots.get_mut(&QUEUE_RUNS)
+        let key = self.checkout.active_untracked().clone();
+        self.kernel.slots.get_mut(&QUEUE_RUNS).by_server.entry(key).or_default()
     }
 
     fn is_fixture(&self) -> bool {
         matches!(*self.source, Source::Fixture)
     }
 
+    fn hold_queue_replies(&self) -> bool {
+        *self.kernel.slots.get(&QUEUE_HOLD)
+    }
+
+    fn time_scale(&self) -> f32 {
+        crate::knobs::time_scale(self)
+    }
+
+    fn timers_wake(&self) -> Option<&Cell<Option<f64>>> {
+        Some(&self.kernel.slots.untracked(&QUEUE_OPS).armed_wake)
+    }
+
     fn queue_flights(&self, session: &str) -> bool {
-        session_view::TimelineHost::smooth_timeline(self) && self.timeline_fx.ends.at_end(session)
+        matches!(
+            &*self.route,
+            Route::Session { id, server }
+                if id == session && *server == *self.checkout.active_untracked()
+        ) && crate::view::session_timeline_visible(self)
+            && (self.fixture_run.stage.is_some()
+                || crate::session_state::view(self, session) == crate::session_state::View::Session)
+            && !self.session_untracked(session).is_some_and(|i| i.parent.is_some())
+            && !crate::location_missing::replaces_composer(self)
+            && !self.dock_shown()
+            && session_view::TimelineHost::smooth_timeline(self)
+            && !session_view::TimelineHost::reduced_motion(self)
+            && self.timeline_fx.ends.at_end(session)
     }
     fn pending_launch_gate(&self, prompt: &str) -> Option<rune::Live<f32>> {
         Some(session_view::TimelineHost::working_state(self).fades.launch(prompt))
@@ -102,6 +219,10 @@ impl QueueHost for App {
 
     fn composer_mut(&mut self) -> &mut TextEdit {
         &mut self.composer
+    }
+
+    fn has_pending_draft_blobs(&self, session: &str) -> bool {
+        self.kernel.slots.untracked(&crate::restore::RESTORE).has_pending_draft_blobs(session)
     }
 
     fn composer_files(&self) -> &[Attachment] {
@@ -196,10 +317,11 @@ impl QueueHost for App {
     fn merge_parked_draft(&mut self, session: &str, text: String, files: Vec<Attachment>, paths: Vec<PathAttachment>) {
         if let Some(key) = crate::restore::draft_key(&Route::here(session.into())) {
             let r = self.kernel.slots.get_mut(&crate::restore::RESTORE);
-            let draft = r.drafts.entry(key.clone()).or_default();
-            *draft = machine::merged_text(draft, &text);
+            let current = r.draft_text_owned(&key).unwrap_or_default();
+            let merged = machine::merged_text(&current, &text);
+            r.set_draft_text(key.clone(), merged);
             let parked = r.parked.entry(key).or_default();
-            parked.files.extend(files);
+            parked.files.extend(files.into_iter().map(crate::restore::ParkedFile::loaded));
             parked.paths.extend(paths);
         }
     }
@@ -217,7 +339,7 @@ impl QueueHost for App {
     }
 
     fn has_staged_revert(&self, session: &str) -> bool {
-        self.session(session).and_then(|i| i.revert.as_ref()).is_some()
+        self.session_untracked(session).is_some_and(opencode_kit::model::SessionInfo::has_revert)
     }
 
     fn dock_shown(&self) -> bool {
@@ -226,6 +348,10 @@ impl QueueHost for App {
 
     fn on_steered(&mut self, session: &str, id: &str) {
         self.steered(session, id);
+    }
+
+    fn on_steer_reverted(&mut self, session: &str, id: &str) {
+        self.steer_reverted(session, id);
     }
 
     fn on_prompt_accepted(&mut self, session: &str, id: &str) -> bool {
@@ -253,34 +379,35 @@ impl QueueHost for App {
     }
 
     fn spawn_queue_job(&mut self, job: QueueJob) {
+        let key = self.checkout.active_untracked().clone();
         match job {
             QueueJob::DeferFailed { session, attempt, now } => {
-                self.later(Box::new(move |app: &mut App, _| {
-                    apply_reply(app, QueueReply::DeferredFailed { session, attempt, now });
+                self.later(Box::new(move |app: &mut App, tx| {
+                    crate::servers::runtime::with_server(app, &key, |app| {
+                        apply_reply(app, QueueReply::DeferredFailed { session, attempt, now }, tx);
+                    });
                 }));
             }
             QueueJob::Restore(task) => {
-                let key = crate::servers::runtime::active(self).clone();
                 self.job(move |srv| {
                     let reply = execute_restore(srv, task);
-                    Box::new(move |app: &mut App, _| {
-                        crate::servers::runtime::with_server(app, &key, |app| apply_reply(app, reply));
+                    Box::new(move |app: &mut App, tx: &mut Tx| {
+                        crate::servers::runtime::with_server(app, &key, |app| apply_reply(app, reply, tx));
                     })
                 });
             }
             QueueJob::Rewrite(task) => {
-                let key = crate::servers::runtime::active(self).clone();
                 let deliver = self.deliverer();
                 self.job(move |srv| {
                     let progress_key = key.clone();
                     let reply = execute_rewrite(srv, task, move |update| {
                         let k = progress_key.clone();
-                        deliver(Box::new(move |app: &mut App, _| {
-                            crate::servers::runtime::with_server(app, &k, |app| apply_reply(app, update));
+                        deliver(Box::new(move |app: &mut App, tx| {
+                            crate::servers::runtime::with_server(app, &k, |app| apply_reply(app, update, tx));
                         }));
                     });
-                    Box::new(move |app: &mut App, _| {
-                        crate::servers::runtime::with_server(app, &key, |app| apply_reply(app, reply));
+                    Box::new(move |app: &mut App, tx: &mut Tx| {
+                        crate::servers::runtime::with_server(app, &key, |app| apply_reply(app, reply, tx));
                     })
                 });
             }
@@ -301,6 +428,12 @@ impl QueueHost for App {
 }
 
 impl App {
+    /// Holds (or releases) fixture queue replies so a story can show a change before its answer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_hold_queue_replies(&mut self, hold: bool) {
+        *self.kernel.slots.get_mut(&QUEUE_HOLD) = hold;
+    }
+
     pub fn inbox_for(&self, session: &str) -> Option<&Inbox> {
         inbox_for(self, session)
     }
@@ -309,8 +442,8 @@ impl App {
         admit(self, session, prompt, delivery);
     }
 
-    pub fn admit_with(&mut self, session: &str, prompt: Prompt, delivery: Delivery, first: bool) {
-        admit_with(self, session, prompt, delivery, first);
+    pub fn admit_with(&mut self, session: &str, prompt: Prompt, delivery: Delivery, first: bool) -> bool {
+        admit_with(self, session, prompt, delivery, first)
     }
 
     pub fn first_queued(&mut self, session: &str, id: &str, after: Vec<String>, force: bool) {
@@ -325,12 +458,12 @@ impl App {
         steer_queued(self, session, id);
     }
 
-    pub fn queue_pending(&mut self, session: &str, id: &str) {
-        queue_pending(self, session, id);
+    pub fn queue_pending(&mut self, session: &str, id: &str, tx: &mut Tx) {
+        queue_pending(self, session, id, tx);
     }
 
-    pub fn withdraw(&mut self, session: &str, id: &str) {
-        withdraw(self, session, id);
+    pub fn withdraw(&mut self, session: &str, id: &str, tx: &mut Tx) {
+        withdraw(self, session, id, tx);
     }
 
     pub(crate) fn unwithdraw(&mut self, session: &str, removed: Removed) {
@@ -345,12 +478,36 @@ impl App {
         reorder_queued(self, session, ids);
     }
 
-    pub(crate) fn queue_settled(&mut self, session: &str, attempt: u32, result: Result<(), Option<WireError>>) {
-        queue_settled(self, session, attempt, result);
+    pub(crate) fn queue_settled(&mut self, session: &str, attempt: u32, result: Result<(), Option<WireError>>, tx: Option<&mut Tx>) {
+        queue_settled(self, session, attempt, result, tx);
     }
 
     pub(crate) fn queue_timers(&mut self, tx: &mut Tx) -> bool {
         poll_timers(self, tx)
+    }
+
+    pub(crate) fn queue_timers_parked(&mut self, tx: &mut Tx) -> bool {
+        poll_timers_parked(self, tx)
+    }
+
+    pub(crate) fn forget_server_queues(&mut self, server: &ServerKey) {
+        if let Some(mut runs) = self.kernel.slots.get_mut(&QUEUE_RUNS).by_server.remove(server) {
+            runs.abort_all();
+        }
+        if let Some(ops) = self.kernel.slots.get_mut(&QUEUE_OPS).by_server.remove(server) {
+            for (session, mut queue) in ops {
+                leave_removed_queue(self, &session, &mut queue);
+            }
+        }
+        self.kernel.slots.get_mut(&QUEUE_DRAG).by_server.remove(server);
+    }
+
+    pub(crate) fn forget_session_queues(&mut self, ids: &[String]) {
+        for id in ids {
+            leave_edit(self, id);
+            self.queue_runs_mut().abort_session(id);
+            self.queue_ops_mut().remove(id);
+        }
     }
 
     pub fn apply_inbox(&mut self, ty: &str, data: &serde_json::Value, sid: &str) -> bool {
@@ -377,24 +534,38 @@ impl App {
         edit_queued(self, session, id)
     }
 
-    pub fn confirm_queue_edit(&mut self, alternate: bool) {
-        confirm_edit(self, alternate);
+    pub fn confirm_queue_edit(&mut self, alternate: bool) -> ConfirmedEdit {
+        confirm_edit(self, alternate)
     }
 
     pub(crate) fn park_queue_edit(&mut self, session: &str) {
-        park_edit(self, session);
+        if self.queue_ops().get(session).and_then(machine::Queue::editing).is_some() {
+            park_edit(self, session);
+        } else if let Some(key) = self.kernel.slots.untracked(&QUEUE_OPS).server_editing(session) {
+            crate::servers::runtime::with_server_no_snap(self, &key, |s| park_edit(s, session));
+        }
     }
 
     pub(crate) fn resume_queue_edit(&mut self, session: &str) {
-        resume_edit(self, session);
+        if self.queue_ops().get(session).and_then(machine::Queue::editing).is_some() {
+            resume_edit(self, session);
+        } else if let Some(key) = self.kernel.slots.untracked(&QUEUE_OPS).server_editing(session) {
+            crate::servers::runtime::with_server_no_snap(self, &key, |s| resume_edit(s, session));
+        }
     }
 
     pub(crate) fn leave_session_queue_edit(&mut self, session: &str) {
-        leave_edit(self, session);
+        if self.queue_ops().get(session).and_then(machine::Queue::editing).is_some() {
+            leave_edit(self, session);
+        } else if let Some(key) = self.kernel.slots.untracked(&QUEUE_OPS).server_editing(session) {
+            crate::servers::runtime::with_server_no_snap(self, &key, |s| leave_edit(s, session));
+        }
     }
 
     pub(crate) fn leave_queue_edits(&mut self) {
-        leave_edits(self);
+        for key in self.kernel.slots.untracked(&QUEUE_OPS).servers_with_edits() {
+            crate::servers::runtime::with_server_no_snap(self, &key, |s| leave_edits(s));
+        }
     }
 
     pub(crate) fn active_queue_edit_stash(
@@ -408,7 +579,11 @@ impl App {
         if !crate::restore::composer_holds(self, session) {
             return None;
         }
-        let edit = self.queue_ops().get(session)?.edit()?;
+        let edit = self
+            .queue_ops()
+            .get(session)
+            .and_then(machine::Queue::edit)
+            .or_else(|| self.kernel.slots.get(&QUEUE_OPS).edit_any(session))?;
         let stash = &edit.stash;
         let mode = if stash.shell {
             session_view::composer::mode::Mode::Shell
@@ -449,7 +624,8 @@ impl Feature<App> for InboxFeature {
         builder
             .register_slot(&QUEUE_OPS)
             .register_slot(&QUEUE_DRAG)
-            .register_slot(&QUEUE_RUNS);
+            .register_slot(&QUEUE_RUNS)
+            .register_slot(&QUEUE_HOLD);
         builder.register_escape_layer(
             EscapeLayer::new(
                 "escape.run",
@@ -484,6 +660,7 @@ impl Feature<App> for InboxFeature {
 
 /// The `queue*` scenes: the open session busy with `n` prompts queued, over the question dock
 /// when `ask`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scene(s: &mut App, n: usize, ask: bool) {
     crate::scenes::busy_scene(s);
     let Route::Session { id, .. } = (*s.route).clone() else { return };
@@ -498,6 +675,7 @@ pub fn scene(s: &mut App, n: usize, ask: bool) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
     // Busy with prompts queued above the composer or above the question dock;
     // `queue-question-morph` answers the question at 1.5 s and asks again at 2.5 s.
@@ -519,6 +697,7 @@ rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
 
 /// Timeline › Sends behind waiting steers: two steers wait, the run stops, and two more sends
 /// join them under Working, in the order the server delivers them all.
+#[cfg(not(target_arch = "wasm32"))]
 mod behind_story {
     use rune::Play;
     use serde_json::json;

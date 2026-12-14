@@ -204,7 +204,12 @@ pub(crate) fn on_step_failed(s: &mut App, sid: &str, data: &Value) {
         || msg.contains("Too Many Requests");
     if is_limit {
         start_recovering(s, sid, "Free limit reached. Changing the IP…");
-        if !s.infinite().busy
+        // One owner. The watch loop reads the same event from the sidecar and already carries the
+        // whole contract: hold the chat, rotate, resume it. Rotating here as well made it wait for
+        // this rotation's lock and then rotate a second time for the same chat, and this path
+        // never resumed anything, so a rotation it did win left the chat stopped on the new IP.
+        if !infinite_core::watch::request_limit_recovery(sid)
+            && !s.infinite().busy
             && !s.infinite().bg_rotating
             && !infinite_core::engine::is_rotating()
         {
@@ -327,14 +332,14 @@ pub(crate) fn background_layer(_s: &App) -> Option<rune::El> {
 /// (panels, sidebar, titlebar, bars, cards, fields) follows the interface opacity, not only the
 /// window's own ground, so nothing stands out solid over the background.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn window_pal(s: &App, p: &'static crate::palette::Pal) -> &'static crate::palette::Pal {
+pub(crate) fn window_pal(s: &App, p: std::sync::Arc<crate::palette::Pal>) -> std::sync::Arc<crate::palette::Pal> {
     let st = s.infinite();
     let pct = if st.bg_image.is_none() && st.bg_video.is_none() { 100 } else { st.look.bg_opacity };
-    opencode_feature_infinite::view::faded_pal_static(p, pct, parse_hex_color(&st.look.accent_color))
+    opencode_feature_infinite::view::faded_pal_arc(p, pct, parse_hex_color(&st.look.accent_color))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn window_pal(_s: &App, p: &'static crate::palette::Pal) -> &'static crate::palette::Pal {
+pub(crate) fn window_pal(_s: &App, p: std::sync::Arc<crate::palette::Pal>) -> std::sync::Arc<crate::palette::Pal> {
     p
 }
 
@@ -394,7 +399,7 @@ impl Feature<App> for InfiniteFeature {
                 OverlayRegistration::<App>::new(OVERLAY_ID)
                     .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                         let p = crate::palette::pal(s.dark(cx));
-                        opencode_feature_infinite::view::dialog_layer(s, p, cx)
+                        opencode_feature_infinite::view::dialog_layer(s, &p, cx)
                     })
                     .above(crate::mcp::SIGN_IN_OVERLAY_ID)
                     .with_key(|s, ev, tx| dialog_key(s, ev, tx))

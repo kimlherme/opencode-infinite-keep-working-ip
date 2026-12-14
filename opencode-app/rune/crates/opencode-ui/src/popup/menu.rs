@@ -4,7 +4,7 @@
 use rune::{Align, Icon, PopupEntry, PopupItem, PopupMenu, Side, TextStyle};
 use crate::popover::MENU;
 
-use super::{GROUP, MAX_H, MIN_W, SELECT_MAX_H, SELECT_MIN_W};
+use super::{GROUP, MIN_W, SELECT_MAX_H, SELECT_MIN_W};
 
 /// The status mark a server menu row shows (`ServerHealthIndicator`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -54,10 +54,10 @@ pub struct Item {
 }
 
 /// A row's icon, the same when it's the same icon.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Glyph {
     /// 14 pt, in the title's ink.
-    Ink(&'static Icon),
+    Ink(rune::IconSource),
     /// 14 pt, in `icon-weak` (`text-icon-weak`).
     Weak(&'static Icon),
     /// An app's 16 pt mark in its own colours (`AppIcon`), by its id, in the appearance's variant.
@@ -72,9 +72,10 @@ pub(super) enum Glyph {
 
 impl Glyph {
     /// A one-colour glyph's icon; None for an app's mark or status indicator.
-    pub(super) fn mono(self) -> Option<&'static Icon> {
+    pub(super) fn mono(&self) -> Option<rune::IconSource> {
         match self {
-            Glyph::Ink(g) | Glyph::Weak(g) | Glyph::Slot(g) => Some(g),
+            Glyph::Ink(g) => Some(g.clone()),
+            Glyph::Weak(g) | Glyph::Slot(g) => Some((*g).into()),
             Glyph::App(_) | Glyph::Status(_) | Glyph::Swatch(..) => None,
         }
     }
@@ -83,7 +84,8 @@ impl Glyph {
 impl PartialEq for Glyph {
     fn eq(&self, other: &Glyph) -> bool {
         match (self, other) {
-            (Glyph::Ink(a), Glyph::Ink(b)) | (Glyph::Weak(a), Glyph::Weak(b)) | (Glyph::Slot(a), Glyph::Slot(b)) => std::ptr::eq(*a, *b),
+            (Glyph::Ink(a), Glyph::Ink(b)) => a == b,
+            (Glyph::Weak(a), Glyph::Weak(b)) | (Glyph::Slot(a), Glyph::Slot(b)) => std::ptr::eq(*a, *b),
             (Glyph::App(a), Glyph::App(b)) => a == b,
             (Glyph::Status(a), Glyph::Status(b)) => a == b,
             (Glyph::Swatch(a, x), Glyph::Swatch(b, y)) => a == b && x == y,
@@ -188,8 +190,8 @@ impl Item {
     }
 
     /// A 14 pt icon before the title, as menu-v2's items lead with one (`menu.tsx`).
-    pub fn icon(mut self, glyph: &'static Icon) -> Item {
-        self.glyph = Some(Glyph::Ink(glyph));
+    pub fn icon(mut self, glyph: impl Into<rune::IconSource>) -> Item {
+        self.glyph = Some(Glyph::Ink(glyph.into()));
         self
     }
 
@@ -257,6 +259,30 @@ pub(super) struct Sub {
     pub(super) enabled: bool,
     /// Optional byte offset splitting `title` into shrinking parent + fixed tail (`submenu_path`).
     pub(super) split_at: Option<usize>,
+    /// Optional muted trailing value before the chevron (drawn menus only; e.g. `Menu.SubTrigger shortcut`).
+    pub(super) note: Option<String>,
+}
+
+/// Height ceiling for a drawn menu's scroll viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum MaxHeight {
+    /// Unbounded (`f32::MAX`) so `popover::place` (`anchored_fit`) shows every item and clamps to
+    /// viewport bounds.
+    Unbounded,
+    /// Grow up to `rows` rows at the active pointer's `MENU` row height.
+    Rows(f32),
+    /// Fixed ceiling in points (e.g. `SELECT_MAX_H`).
+    Fixed(f32),
+}
+
+impl MaxHeight {
+    pub(super) fn resolve(self) -> f32 {
+        match self {
+            Self::Unbounded => f32::MAX,
+            Self::Rows(rows) => super::menu_max_h(rows),
+            Self::Fixed(h) => h,
+        }
+    }
 }
 
 /// How a drawn menu looks.
@@ -296,8 +322,10 @@ pub struct Menu {
     pub(super) min_w: f32,
     /// A fixed width, as a menu with `w-56` has.
     pub(super) width: Option<f32>,
-    /// How tall it gets before its rows scroll.
-    pub(super) max_h: f32,
+    /// Optional height cap before rows scroll; `MaxHeight::Unbounded` (`f32::MAX`) lets
+    /// `popover::place` (`anchored_fit`) show every item (including separators and optional
+    /// actions) and clamp to viewport bounds.
+    pub(super) max_h: MaxHeight,
     pub(super) look: Look,
     /// Which side of an element it opens on, flipping when it doesn't fit.
     pub(super) side: Side,
@@ -332,7 +360,7 @@ impl Menu {
             align: Align::Start,
             min_w: MIN_W,
             width: None,
-            max_h: MAX_H,
+            max_h: MaxHeight::Unbounded,
             look: Look::Menu,
             side: Side::Bottom,
             remembers_focus: false,
@@ -402,7 +430,7 @@ impl Menu {
             let on = id == selected;
             Item::new(id, title).checked(on).enabled(enabled)
         });
-        Menu { selected: Some(selected.to_owned()), min_w: SELECT_MIN_W, max_h: SELECT_MAX_H, select: true, align: Align::End, ..Menu::new(label) }.items(items)
+        Menu { selected: Some(selected.to_owned()), min_w: SELECT_MIN_W, max_h: MaxHeight::Fixed(SELECT_MAX_H), select: true, align: Align::End, ..Menu::new(label) }.items(items)
     }
 
     pub fn item(mut self, item: Item) -> Menu {
@@ -438,28 +466,35 @@ impl Menu {
 
     /// Lets the menu grow to `rows` rows before they scroll.
     pub fn rows_before_scroll(mut self, rows: f32) -> Menu {
-        self.max_h = 2.0 * MENU.inset + rows * MENU.row_h;
+        self.max_h = MaxHeight::Rows(rows);
         self
     }
 
     /// A row titled `title` that opens `menu` beside it; its items answer the same `pick`.
     pub fn submenu(mut self, id: impl Into<String>, title: impl Into<String>, menu: Menu) -> Menu {
         self.hug_w.clear();
-        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: None, enabled: true, split_at: None })));
+        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: None, enabled: true, split_at: None, note: None })));
+        self
+    }
+
+    /// [`Menu::submenu`] with a muted trailing value label before the chevron (`Menu.SubTrigger shortcut`).
+    pub fn submenu_value(mut self, id: impl Into<String>, title: impl Into<String>, value: impl Into<String>, menu: Menu) -> Menu {
+        self.hug_w.clear();
+        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: None, enabled: true, split_at: None, note: Some(value.into()) })));
         self
     }
 
     /// [`Menu::submenu`] that may be disabled (stays visible at disabled opacity and never opens).
     pub fn submenu_enabled(mut self, id: impl Into<String>, title: impl Into<String>, enabled: bool, menu: Menu) -> Menu {
         self.hug_w.clear();
-        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: None, enabled, split_at: None })));
+        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: None, enabled, split_at: None, note: None })));
         self
     }
 
     /// [`Menu::submenu`] led by `glyph`, as the location card's branch and folder rows are.
     pub fn submenu_icon(mut self, id: impl Into<String>, title: impl Into<String>, glyph: &'static Icon, menu: Menu) -> Menu {
         self.hug_w.clear();
-        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: Some(Glyph::Ink(glyph)), enabled: true, split_at: None })));
+        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title: title.into(), menu, glyph: Some(Glyph::Ink(glyph.into())), enabled: true, split_at: None, note: None })));
         self
     }
 
@@ -469,7 +504,7 @@ impl Menu {
         self.hug_w.clear();
         let title = path.into();
         let split_at = title.rfind(['/', '\\']).filter(|&i| i > 0);
-        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title, menu, glyph: Some(Glyph::Ink(glyph)), enabled: true, split_at })));
+        self.entries.push(Entry::Sub(Box::new(Sub { id: id.into(), title, menu, glyph: Some(Glyph::Ink(glyph.into())), enabled: true, split_at, note: None })));
         self
     }
 
@@ -559,9 +594,10 @@ impl Menu {
         }
     }
 
-    /// Converts a Rune [`PopupMenu`] (such as a text-field or selection context menu delivered via
-    /// `App::on_popup_menu`) into a drawn [`Menu`], preserving item enablement, checks, localized
-    /// shortcut labels, separators, and nested submenus.
+    /// Converts a Rune [`PopupMenu`] (such as a text-field context menu delivered via
+    /// `App::on_field_menu` or a selection/link/pop-up menu delivered via `App::on_popup_menu`)
+    /// into a drawn [`Menu`], preserving item enablement, checks, localized shortcut labels,
+    /// separators, and nested submenus.
     pub fn from_popup_menu(label: impl Into<String>, popup: &PopupMenu) -> Menu {
         let mut menu = convert_popup_entries(Menu::new(label), popup.entries(), "");
         menu.selected = popup.selected_id().map(str::to_owned);
@@ -636,8 +672,9 @@ pub(super) fn hug_width(menu: &Menu) -> f32 {
         }
         Entry::Group(t) => MENU.pad_l + w(t, GROUP) + MENU.pad_r,
         Entry::Sub(sub) => {
-            let lead = sub.glyph.and_then(Glyph::mono).map_or(0.0, |_| 16.0 + sub_look.gap);
-            sub_look.pad_l + lead + w(&sub.title, ui) + sub_look.gap + 16.0 + sub_look.pad_r
+            let lead = sub.glyph.as_ref().and_then(Glyph::mono).map_or(0.0, |_| 16.0 + sub_look.gap);
+            let note = sub.note.as_deref().map_or(0.0, |t| 2.0 * sub_look.gap + w(t, ui));
+            sub_look.pad_l + lead + w(&sub.title, ui) + note + sub_look.gap + 16.0 + sub_look.pad_r
         }
         Entry::Separator => 0.0,
     });

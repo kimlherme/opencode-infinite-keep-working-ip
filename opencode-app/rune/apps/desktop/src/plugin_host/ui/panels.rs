@@ -17,6 +17,7 @@ pub(crate) use super::panel_cache::{AnswerEntry, AnswerKey, DepDeduper, Listed, 
 use super::surfaces::{render_lazy, stamp_surface_deps};
 use crate::App;
 use crate::palette::Pal;
+use crate::panels::width::quantize_bucket;
 use crate::panels::{ClosedPanelTab, ClosedTabInfo, PanelLauncherDesc, PanelRegistration, PanelSessionCtx, PanelTabDesc, PanelViewCtx, SessionPane};
 use crate::plugin_host::icons::{intern, resolve};
 use crate::plugin_host::services::map;
@@ -28,7 +29,6 @@ struct Panel {
     list: Option<JsFn>,
     on_focus: Option<JsFn>,
     on_close: Option<JsFn>,
-    is_wide: Option<JsFn>,
     tab_title: Option<JsFn>,
     enabled: Option<JsFn>,
     closed_tab: Option<JsFn>,
@@ -86,8 +86,9 @@ pub fn providers(app: &App) -> Vec<PanelRegistration> {
                 return None;
             }
             let order = c.panels.iter().filter_map(|c| c.spec.order).min().unwrap_or(40) as i32;
-            // A transient panel's tabs leave the strip once its `list` no longer names them.
-            let transient = c.panels.iter().any(|c| c.spec.transient == Some(true));
+            // A transient panel's tabs leave the strip once its `list` no longer names them;
+            // a dormant plugin cannot answer `list`, so never mark it transient until it runs.
+            let transient = p.running() && c.panels.iter().any(|c| c.spec.transient == Some(true));
             Some(PanelRegistration::new(intern(&p.manifest.id), order, pane(c.panels.first().and_then(|f| f.spec.pane)), transient))
         })
         .collect()
@@ -158,7 +159,6 @@ fn panels(app: &App, plugin: &str) -> Option<(usize, Vec<Panel>)> {
             list: c.f("list").cloned(),
             on_focus: c.f("onFocus").cloned(),
             on_close: c.f("onClose").cloned(),
-            is_wide: c.f("isWide").cloned(),
             tab_title: c.f("tabTitle").cloned(),
             enabled: c.f("enabled").cloned(),
             closed_tab: c.f("closedTab").cloned(),
@@ -180,7 +180,7 @@ fn owner(all: &[Panel], tab: &str) -> Option<usize> {
     all.iter().position(|p| p.list.is_none() && p.spec.id == tab).or_else(|| all.iter().position(|p| p.list.is_some()))
 }
 
-fn icon_of(plugin: &str, spec: &PanelSpec) -> &'static rune::Icon {
+fn icon_of(plugin: &str, spec: &PanelSpec) -> rune::IconSource {
     resolve(plugin, spec.icon.as_deref().unwrap_or("window-analytics"))
 }
 
@@ -270,7 +270,7 @@ fn listed(app: &App, owner: &Plugin, list: &JsFn, plugin: &str, panel: &str, ses
 fn instance_tab(plugin: &str, spec: &PanelSpec, group: &'static str, t: &PanelTab) -> PanelTabDesc {
     let icon = match (&t.icon, &t.file) {
         (Some(name), _) => resolve(plugin, name),
-        (None, Some(file)) => rune_theme_opencode::file_icons::file(opencode_kit::path::basename(file)),
+        (None, Some(file)) => rune_theme_opencode::file_icons::file(opencode_kit::path::basename(file)).into(),
         (None, None) => icon_of(plugin, spec),
     };
     let mut tab = PanelTabDesc::new(t.instance.clone(), t.title.clone()).icon(icon).group(group).missing(t.missing == Some(true));
@@ -297,7 +297,7 @@ fn instance_tab(plugin: &str, spec: &PanelSpec, group: &'static str, t: &PanelTa
 
 /// What a panel's functions receive about tab `tab` of `session`.
 fn props(app: &App, panel: &Panel, session: &str, tab: &str, active: bool, placement: &str, size: (f32, f32)) -> Data {
-    let directory = app.session(session).map_or("", |s| s.directory.as_str()).to_owned();
+    let directory = app.session_untracked(session).map_or("", |s| s.directory.as_str()).to_owned();
     let instance = if panel.list.is_some() { Data::String(tab.to_owned()) } else { Data::Nil };
     map([
         ("sessionId", Data::String(session.to_owned())),
@@ -310,18 +310,7 @@ fn props(app: &App, panel: &Panel, session: &str, tab: &str, active: bool, place
     ])
 }
 
-/// Coarse 32 px floor-bucket step for active divider drags (`512` is an exact multiple of 32).
-/// Terminal cols/rows and container breakpoints update live per 32 px span, snapping exact on `Phase::Up`.
-const RESIZE_BUCKET_PX: i64 = 32;
 const MAX_DRAG_SIZES: usize = 128;
-
-fn quantize_resize_px(v: i64) -> i64 {
-    if v <= 0 { 0 } else { (v / RESIZE_BUCKET_PX * RESIZE_BUCKET_PX).max(1) }
-}
-
-fn quantize_resize_f32(v: f32) -> i64 {
-    if !v.is_finite() || v <= 0.0 { 0 } else { quantize_resize_px(v.floor() as i64) }
-}
 
 fn is_sidebar_dragging(app: &App) -> bool {
     let dragging = matches!(rune::Tracked::untracked(&app.gestures.sidebar_drag), crate::view::sidebar::Resize::Dragging(_));
@@ -337,8 +326,8 @@ fn store_drag_size(cache: &std::cell::RefCell<std::collections::HashMap<String, 
 
 fn resolve_drag_axis(prev: Option<i64>, exact: i64, resizing: bool) -> i64 {
     if !resizing { return exact; }
-    let q_exact = quantize_resize_px(exact);
-    prev.filter(|&p| quantize_resize_px(p) == q_exact).unwrap_or(q_exact)
+    let bucket = quantize_bucket(exact as f32);
+    prev.filter(|&p| quantize_bucket(p as f32) == bucket).unwrap_or(bucket as i64)
 }
 
 fn resolve_drag_size(cache: &std::cell::RefCell<std::collections::HashMap<String, (i64, i64)>>, surface: &str, exact: (i64, i64), resize_w: bool, resize_h: bool, compact: bool) -> (i64, i64) {
@@ -352,39 +341,47 @@ fn resolve_drag_size(cache: &std::cell::RefCell<std::collections::HashMap<String
     resolved
 }
 
-/// `app.side_width(laid_w)` quantized to `RESIZE_BUCKET_PX` while a horizontal divider drag is
+/// Whether any mounted plugin surface or cached panel/titlebar/pill query reads `Dep::SideWidth`.
+pub(crate) fn has_side_width_dep(app: &App) -> bool {
+    let plugins = rune::Tracked::untracked(&app.plugins);
+    plugins.running().any(|(_, p)| p.half.reads.borrow().values().any(|d| d.contains(&cx::Dep::SideWidth)))
+        || plugins.panel_answers.borrow().values().any(|(_, _, d)| d.contains(&cx::Dep::SideWidth))
+        || plugins.panel_listed.borrow().values().any(|l| l.reads.contains(&cx::Dep::SideWidth))
+        || plugins.pill_answers.borrow().iter().any(|(_, e)| e.deps.contains(&cx::Dep::SideWidth))
+        || plugins.titlebar_answers.borrow().iter().any(|(_, e)| e.deps.contains(&cx::Dep::SideWidth))
+}
+
+/// Only the displayed tab consumes dimensions. Use the same resolved fallback as
+/// pane_box, without re-entering plugin list callbacks from a pointer move.
+pub(crate) fn needs_drag_bucket_commits(app: &App, pane: SessionPane) -> bool {
+    if pane != SessionPane::Bottom && has_side_width_dep(app) { return true; }
+    let Some(sid) = app.panel_session_id() else { return false };
+    let side = app.kernel.slots.untracked(&crate::panels::SIDE);
+    let tabs = side.sessions.get(sid).map(|st| &st.tab_state.tabs);
+    if let Some(reg) = crate::panels::peek_resolved_side_region(side).filter(|reg| reg.session_id == sid) {
+        let empty = crate::panels::SessionTabs::default();
+        let active = reg.pane_active(pane, tabs.unwrap_or(&empty));
+        if let Some(entry) = active.as_deref().and_then(|key| reg.entry(key)) {
+            return entry.plugin != "file" || !rune::Tracked::untracked(&app.plugins).is_builtin_plugin("file");
+        }
+    }
+    tabs.is_some_and(|t| crate::panels::tabs::session_pane_tab(t, pane).is_some()
+        || t.all.iter().any(|k| crate::panels::tabs::session_tab_pane(t, k) == pane))
+}
+
+/// `app.side_width(laid_w)` quantized to 32 pt while a horizontal divider drag is
 /// active (holding the starting idle width within its initial 32 px bucket and bypassing/clearing
 /// while compact so compact-to-full promotion emits the promoted width), snapping exact on `Phase::Up`.
 pub(crate) fn side_width_for_plugin(app: &App) -> f32 {
     let side = app.kernel.slots.get(&crate::panels::SIDE);
     let exact = app.side_width(side.laid_w.get());
     let plugins = rune::Tracked::untracked(&app.plugins);
-    let is_compact = crate::panels::width::side_bar_hidden(app);
-    if is_compact {
-        plugins.drag_side_width.set(None);
-        return exact;
-    }
+    let compact = crate::panels::width::side_bar_hidden(app);
     let resizing = side.chat_resize.dragging() || is_sidebar_dragging(app);
-    if !resizing {
-        plugins.drag_side_width.set(Some(exact));
-        return exact;
-    }
-    let q_exact = quantize_resize_f32(exact);
-    if let Some(held) = plugins.drag_side_width.get()
-        && quantize_resize_f32(held) == q_exact
-    {
-        return held;
-    }
-    let q = q_exact as f32;
-    plugins.drag_side_width.set(Some(q));
-    q
+    crate::panels::width::quantize_drag_w(&plugins.drag_side_width, exact, resizing, compact, true)
 }
 
-/// Returns `(resizing_width, resizing_height)` for `pane`.
-///
-/// `sidebar_drag` is probed untracked while idle so left-sidebar drags do not subscribe or
-/// invalidate `side-region` when `side_width` is unchanged; once a resize frame enters `render`
-/// mid-drag, a tracked read is registered so `Phase::Up` wakes the region once for exact pixels.
+/// Keep the release subscription only while resizing.
 fn active_resize_axes(app: &App, pane: SessionPane, mobile: bool) -> (bool, bool) {
     if mobile {
         return (false, false);
@@ -398,6 +395,39 @@ fn active_resize_axes(app: &App, pane: SessionPane, mobile: bool) -> (bool, bool
         ),
         SessionPane::Bottom => (sidebar_dragging, side.bottom_resize.dragging()),
     }
+}
+
+/// plugins/file/panel.js only consumes width for the native single-pane switch and
+/// a visible tree's 60% cap. The default 240 pt tree never hits it in two-pane mode.
+fn files_drag_width(app: &App, ctx: &PanelViewCtx, surface: &str) -> f32 {
+    use crate::plugin_host::native::sidebar::{DEFAULT_W, PanelSidebar, SINGLE_PANE_W};
+    let tree = &app.workspace_panes.panel_sidebar;
+    let tree_w = if tree.files_tree_shown || !ctx.tab.id.starts_with("//") {
+        tree.width.unwrap_or(DEFAULT_W)
+    } else {
+        0.0
+    };
+    #[derive(PartialEq)]
+    enum FilesWidth { Single, Split, Capped(f32) }
+    let mode = move |w: f32| {
+        if PanelSidebar::is_single_pane(w) { FilesWidth::Single }
+        else if w * 0.6 < tree_w { FilesWidth::Capped(quantize_bucket(w).max(SINGLE_PANE_W)) }
+        else { FilesWidth::Split }
+    };
+    // Read the live pane so a sibling's bucket cannot delay the 420 pt switch.
+    let _ = rune::memo::layout_with(&format!("pane-{}", ctx.pane.name()), move |r| mode(r[2]));
+    let side = app.kernel.slots.untracked(&crate::panels::SIDE);
+    let w = match ctx.pane {
+        SessionPane::Bottom => side.laid_w.get() - app.sidebar_shown_w() - 16.0,
+        _ => side.live_size.side_w.get(),
+    };
+    // Use the bucket floor even on entry so shrinking within it never exceeds
+    // the cap. The first split bucket starts at 420, not its nominal 416.
+    let current = mode(w);
+    if let FilesWidth::Capped(floor) = current { return floor; }
+    let plugins = rune::Tracked::untracked(&app.plugins);
+    let held = plugins.panel_drag_sizes.borrow().get(surface).map_or(ctx.pane_size.0, |&(w, _)| w as f32);
+    if mode(held) == current { held } else { w }
 }
 
 /// A tab's content.
@@ -422,7 +452,15 @@ pub fn render(app: &App, p: &Pal, ctx: &PanelViewCtx) -> El {
     let instance_opt = is_instance.then_some(ctx.tab.id.as_str());
     let instance = instance_opt.unwrap_or("");
     let suffix = if ctx.mobile { ":mobile" } else { "" };
-    let surface = format!("panel:{spec_id}:{}:{instance}{suffix}", ctx.session_id);
+    // Built-in Files tabs share one sidebar tree/filter across `file:open` and `file://<path>`;
+    // keying the surface by pane and the wrapper without `instance` keeps the sidebar mounted
+    // (preserving its scroll position) while keeping split panes independent.
+    let shared_file = is_instance && !ctx.mobile && ctx.plugin == "file" && plugins.is_builtin_plugin(ctx.plugin);
+    let surface = if shared_file {
+        format!("panel:{spec_id}:{}:{}", ctx.session_id, ctx.pane.name())
+    } else {
+        format!("panel:{spec_id}:{}:{instance}{suffix}", ctx.session_id)
+    };
     let compact = if !ctx.mobile {
         let tab_key = crate::panels::panel_key(ctx.plugin, &ctx.tab.id);
         let root = app.panel_root(ctx.session_id);
@@ -432,12 +470,14 @@ pub fn render(app: &App, p: &Pal, ctx: &PanelViewCtx) -> El {
         false
     };
     let (resize_w, resize_h) = active_resize_axes(app, ctx.pane, ctx.mobile);
-    let exact = (ctx.pane_size.0.round() as i64, ctx.pane_size.1.round() as i64);
-    let (w_px, h_px) = resolve_drag_size(&plugins.panel_drag_sizes, &surface, exact, resize_w, resize_h, compact);
-    let active_panel_w = if !compact && resize_w { w_px as f32 } else { ctx.pane_size.0 };
+    let file_drag = shared_file && resize_w && !compact;
+    let width = if file_drag { files_drag_width(app, ctx, &surface) } else { ctx.pane_size.0 };
+    let exact = (width.round() as i64, ctx.pane_size.1.round() as i64);
+    let (w_px, h_px) = resolve_drag_size(&plugins.panel_drag_sizes, &surface, exact, resize_w && !file_drag, resize_h, compact);
+    let active_panel_w = if !compact && resize_w && !file_drag { w_px as f32 } else { width };
     let _restore_scale = RestoreScale(&plugins.panel_scale, plugins.panel_scale.replace(ctx.env_scale));
     let _restore_width = RestoreWidth(&plugins.panel_width, plugins.panel_width.replace(active_panel_w));
-    let directory = app.session(ctx.session_id).map_or("", |s| s.directory.as_str());
+    let directory = app.session_untracked(ctx.session_id).map_or("", |s| s.directory.as_str());
     // The nested view it opened in the More drawer (`Layout:OpenDrawerView`).
     let more = &app.layout.narrow.more;
     let nested_data = ctx
@@ -491,7 +531,7 @@ pub fn render(app: &App, p: &Pal, ctx: &PanelViewCtx) -> El {
             plugins.renders.get() != renders_before,
         );
     }
-    let key = if instance.is_empty() { format!("plugin-{}-{spec_id}", ctx.plugin) } else { format!("plugin-{}-{spec_id}-{instance}", ctx.plugin) };
+    let key = if instance.is_empty() || shared_file { format!("plugin-{}-{spec_id}", ctx.plugin) } else { format!("plugin-{}-{spec_id}-{instance}", ctx.plugin) };
     #[cfg(not(target_arch = "wasm32"))]
     let review_bar = if ctx.plugin == crate::surfaces::browser::PLUGIN
         && plugins.is_builtin_plugin(ctx.plugin)
@@ -583,7 +623,9 @@ fn asleep_launchers(app: &App, ctx: &PanelSessionCtx) -> Vec<PanelLauncherDesc> 
     let id = p.manifest.id.as_str();
     let fns = |key: &str, name: &str| dormant::recorded_fn(app, id, "panels", key, name);
     let c = p.half.contribs.borrow();
-    if c.panels.iter().any(|q| fns(q.key, "enabled")) || c.menu_items.iter().any(|m| dormant::recorded_fn(app, id, "menu_items", m.key, "when")) {
+    if dormant::launchers_visible(app, ctx.session_id)
+        && (c.panels.iter().any(|q| fns(q.key, "enabled")) || c.menu_items.iter().any(|m| dormant::recorded_fn(app, id, "menu_items", m.key, "when")))
+    {
         dormant::want_now(app, id);
     }
     let mut out: Vec<PanelLauncherDesc> = c
@@ -603,7 +645,7 @@ fn asleep_launchers(app: &App, ctx: &PanelSessionCtx) -> Vec<PanelLauncherDesc> 
 /// Opens entry `id` of plugin `plugin`: runs its `session.panel` item `id` (whose row keys as
 /// Desktop's launcher does, `side-launch-<plugin>-<id>`), else opens panel `id`'s tab in `pane`.
 pub fn open_entry(app: &mut App, plugin: &str, id: &str, pane: SessionPane, tx: &mut Tx) {
-    dormant::wake(app, plugin, dormant::Why::Use);
+    let _ = crate::plugin_host::ensure_plugin_running(app, plugin);
     let session = app.active_session_id().unwrap_or_default().to_owned();
     if !commands::run_menu_item(app, &format!("{plugin}.{id}"), &session, tx) {
         app.open_side_tab(&crate::panels::panel_key(plugin, id), Some(pane), false, false, tx);
@@ -680,6 +722,7 @@ pub fn closed_info(app: &App, plugin: &str, session: &str, tab: &PanelTabDesc) -
 /// Brings `tab` of `session` back from Recently closed with its panel's `restore`; false when
 /// the panel has none, so its key opens again.
 pub fn restore(app: &mut App, plugin: &str, session: &str, tab: &str, data: Option<&str>, tx: &mut Tx) -> bool {
+    let _ = crate::plugin_host::ensure_plugin_running(app, plugin);
     let Some((i, all)) = panels(app, plugin) else { return false };
     let Some(k) = owner(&all, tab) else { return false };
     let Some(f) = all[k].restore.clone() else { return false };
@@ -716,10 +759,30 @@ pub fn home_pane(app: &App, plugin: &str) -> Option<SessionPane> {
     })
 }
 
+pub use crate::plugin_host::runtime::boot::{has_more_mobile_views, wake_narrow_tab_panels};
+
+/// Wakes queued or dormant plugins declaring a mobile (`PanelSpec.mobile`) view when the More
+/// drawer opens (never adopting non-mobile panel plugins such as `btw`, `debug`, or `sources`).
+pub fn wake_mobile_panels(app: &mut App) -> bool {
+    crate::plugin_host::runtime::boot::doze_owed(app);
+    let adopted = crate::plugin_host::runtime::boot::adopt_later_mobile_panels(app);
+    let woke = crate::plugin_host::dormant::wake_owners(app, |c| c.panels.iter().any(|p| p.spec.mobile.is_some()));
+    adopted || woke
+}
+
 /// The narrow-window views the plugins' panels offer the routed session (`PanelSpec.mobile`),
 /// each keyed by its panel's tab key, `<plugin>:<panel>`.
 pub fn narrow_views(app: &App) -> Vec<(String, opencode_plugin_spec::PanelMobileView)> {
     let session = app.active_session_id().unwrap_or_default();
+    let more_open = app.layout.narrow.more.is_open();
+    let plugins = rune::Tracked::untracked(&app.plugins);
+    for (_, p) in plugins.listed() {
+        if !p.running() && p.half.contribs.borrow().panels.iter().any(|c| {
+            c.spec.mobile.as_ref().is_some_and(|m| more_open || m.kind == opencode_plugin_spec::PanelMobileKind::Tab)
+        }) {
+            crate::plugin_host::dormant::want_now(app, &p.manifest.id);
+        }
+    }
     let ids: Vec<String> = app.plugins.running().map(|(_, p)| p.manifest.id.clone()).collect();
     ids.iter()
         .filter_map(|id| panels(app, id).map(|(i, all)| (id, i, all)))

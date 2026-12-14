@@ -278,20 +278,17 @@ fn reconcile_db(store: &mut StoreData, db_file: Option<&str>) -> bool {
         }
         return false;
     }
+    // A database this process cannot read is not a database that was already seeded. Marking it
+    // here persisted the lie with the next save: every later start skipped the historical totals the
+    // first read was supposed to bring in, so "All time" stayed short for good. Nothing is persisted
+    // now, and the next start reads the table as it should.
     let Ok(conn) = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
-        if !store.seeded_db {
-            store.seeded_db = true;
-            return true;
-        }
         return false;
     };
+    // Same for a schema the statement does not match yet (a database the service has not migrated).
     let Ok(mut stmt) = conn.prepare(
         "SELECT id, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write FROM session_v2",
     ) else {
-        if !store.seeded_db {
-            store.seeded_db = true;
-            return true;
-        }
         return false;
     };
     let mut changed = !store.seeded_db;
@@ -488,6 +485,26 @@ mod tests {
     use super::{
         parse_sse_usage, tracker_create, tracker_flush, tracker_get_stats, tracker_record_usage,
     };
+
+    #[test]
+    fn a_database_that_cannot_be_read_does_not_count_as_seeded() {
+        // A locked WAL database or a transient EPERM must not be recorded as "already seeded": that
+        // flag is saved and every later start skips the historical totals for good.
+        let dir = std::env::temp_dir().join(format!("tokens_rs_seed_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // Present, so it is not the "no database at all" branch, but not a database this can read.
+        let junk = dir.join("junk.db");
+        std::fs::write(&junk, b"not a database").unwrap();
+        let mut store = super::StoreData::default();
+
+        assert!(!super::reconcile_db(&mut store, Some(&junk.to_string_lossy())));
+        assert!(!store.seeded_db);
+
+        // No database at all is not a failure, and it does mark the store: that is what stops the
+        // reconcile from running again on every tick.
+        assert!(super::reconcile_db(&mut store, None));
+        assert!(store.seeded_db);
+    }
 
     #[test]
     fn parses_sse_and_isolates_per_ip_tokens() {

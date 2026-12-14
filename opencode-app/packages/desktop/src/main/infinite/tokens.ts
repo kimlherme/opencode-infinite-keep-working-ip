@@ -65,14 +65,24 @@ export function createTokenTracker(opts: TokenTrackerOptions) {
   let writeChain = Promise.resolve()
   let opChain = Promise.resolve()
 
+  // One writer for both the debounce and an explicit flush. A failed write used to sit on the chain
+  // as a rejected promise nobody awaited (`void flush()` at quit and on a zero debounce), which
+  // surfaces as an unhandled rejection and loses the tokens counted since the last successful write.
+  // The failure is logged and the chain keeps going, so the next flush still writes what it holds.
+  const queueFlush = () => {
+    const write = () => native.trackerFlush(id, opts.file())
+    writeChain = writeChain.then(write, write).catch((error: unknown) => {
+      console.error("[infinite] token flush failed:", error)
+    })
+    return writeChain
+  }
+
   const flush = async () => {
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = undefined
     }
-    const doFlush = () => native.trackerFlush(id, opts.file())
-    writeChain = writeChain.then(doFlush, doFlush)
-    await writeChain
+    await queueFlush()
   }
 
   const scheduleSave = () => {
@@ -84,8 +94,7 @@ export function createTokenTracker(opts: TokenTrackerOptions) {
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = undefined
-      const doFlush = () => native.trackerFlush(id, opts.file())
-      writeChain = writeChain.then(doFlush, doFlush)
+      void queueFlush()
     }, delay)
     saveTimer.unref?.()
   }
@@ -132,11 +141,26 @@ export function createTokenTracker(opts: TokenTrackerOptions) {
     return stats
   }
 
+  // `will-quit` cannot await, and the native write is synchronous: queueing it behind the chain
+  // defers it to a microtask that may never run before the process exits, losing the counted tokens.
+  const flushSync = () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+    try {
+      native.trackerFlush(id, opts.file())
+    } catch (error) {
+      console.error("[infinite] token flush at quit failed:", error)
+    }
+  }
+
   return {
     getStats,
     recordSessionUsage,
     handleSseBlock,
     reconcile,
     flush,
+    flushSync,
   }
 }

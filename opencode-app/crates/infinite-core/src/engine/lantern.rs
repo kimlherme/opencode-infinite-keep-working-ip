@@ -314,6 +314,12 @@ pub(super) async fn stop_lantern() {
     })
     .await
     .ok();
+    // The app port is only borrowed while the app answers. Left set after it is closed, `http_port`
+    // kept handing `upstream_url()` a port nothing listens on, so every request failed until the
+    // mode was started again.
+    if !app_connected() {
+        USING_APP.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Rotation is a fresh process on a server the mode has not used yet: same network, new exit.

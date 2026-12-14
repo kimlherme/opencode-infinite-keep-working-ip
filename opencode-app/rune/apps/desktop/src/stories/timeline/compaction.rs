@@ -29,7 +29,7 @@ pub const VARIANTS: &[(&str, usize)] = &[
 ];
 /// The variant whose compaction a person asked for (`/compact`).
 const MANUAL: usize = 5;
-const KNOBS: &[rune_knobs::Group] = &[rune_knobs::Group::new("Compaction", "stage", &[crate::knobs::ROW_GROWTH, crate::compaction::DIVIDER_GAP])];
+const KNOBS: &[rune_knobs::Group] = &[rune_knobs::Group::new("Compaction", "stage", &[crate::knobs::ROW_GROWTH])];
 pub const KEYS: &[Trigger] = &[
     replay(open),
     Trigger { key: 'e', label: "End it", run: |s, tx| {
@@ -180,7 +180,7 @@ pub fn add_long_summary(s: &mut App, session: &str) {
     t.messages.push(Message::Compaction(c));
     t.messages.push(Message::User { id: "msg_zzlongafter0".into(), text: "Open this in my sidebar.".into() });
     let answer = vec![Part::Text { text: "Opened it in your sidebar.".into() }];
-    t.messages.push(Message::Assistant(Assistant { id: "msg_zzlongafter1".into(), completed: Some(1), parts: answer.into(), ..Default::default() }));
+    t.messages.push(Message::Assistant(Assistant { id: "msg_zzlongafter1".into(), completed: Some(1).into(), parts: answer.into(), ..Default::default() }));
 }
 
 fn long_summary() -> String {

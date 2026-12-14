@@ -36,7 +36,13 @@ pub(crate) fn restore(s: &mut App) {
     if !s.persists() || !crate::servers::runtime::active(s).is_sidecar() || !s.composer_ext.pickers.catalog.models.is_empty() {
         return;
     }
-    let Some(saved) = crate::storage::json(GLOBAL, KEY).filter(|v| v["v"].as_u64() == Some(VERSION)) else { return };
+    let crate::Source::Live { server, .. } = &*s.source else { return };
+    let (storage_key, server_id) = super::scope(&server.base, KEY);
+    let Some(saved) = crate::storage::json(GLOBAL, &storage_key)
+        .filter(|v| v["v"].as_u64() == Some(VERSION) && v["server"].as_str() == Some(server_id.as_str()))
+    else {
+        return;
+    };
     rune::marks::mark("state.catalog");
     let pickers = &mut s.composer_ext.pickers;
     pickers.load_providers(&saved["providers"]);
@@ -55,6 +61,7 @@ pub(crate) fn save(s: &App) {
     if !s.persists() || !own.is_sidecar() || s.launch.saved_list.is_some() || !matches!(s.launch.phase(own.as_str()), Some(super::super::Phase::Connected)) || catalog.models.is_empty() {
         return;
     }
+    let crate::Source::Live { server, .. } = &*s.source else { return };
     // The models on screen first: the open session's pick, the tabs' sessions', then what a new
     // session would start with.
     let mut wanted: Vec<ModelRef> = Vec::new();
@@ -65,8 +72,10 @@ pub(crate) fn save(s: &App) {
     };
     want(crate::pickers::PickerHost::selection(s).model);
     for tab in s.tabs.iter().filter(|t| !t.is_draft()) {
-        if let Some(info) = s.sessions.iter().find(|x| x.id == tab.id) {
-            want(info.model.clone());
+        if let Some(info) = s.sessions.iter().find(|x| x.id == tab.id)
+            && let Some(m) = info.model.as_deref()
+        {
+            want(m.clone());
         }
     }
     pickers.fallback_model().into_iter().for_each(&mut want);
@@ -78,16 +87,16 @@ pub(crate) fn save(s: &App) {
     let models: Vec<Value> = wanted
         .iter()
         .take(MODELS)
-        .filter_map(|m| catalog.models.iter().find(|x| x.id == m.id && x.provider == m.provider))
+        .filter_map(|m| catalog.models.iter().find(|x| x.id() == m.id && x.provider() == m.provider))
         .map(|m| {
             let mut v = json!({
-                "id": m.id,
-                "providerID": m.provider,
-                "name": if m.latest { format!("{} (latest)", m.name) } else { m.name.clone() },
+                "id": m.id(),
+                "providerID": m.provider(),
+                "name": if m.latest() { format!("{} (latest)", m.name) } else { m.name.to_string() },
                 "variants": m.variants.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(),
                 // Whether its tokens cost money is all the header's usage asks of the cost, and
                 // whether its input does all that makes one of OpenCode's models free.
-                "cost": [{ "input": if paid(m) && !m.free { 1.0 } else { 0.0 }, "output": if paid(m) { 1.0 } else { 0.0 } }],
+                "cost": [{ "input": if paid(m) && !m.free() { 1.0 } else { 0.0 }, "output": if paid(m) { 1.0 } else { 0.0 } }],
             });
             if let Some(context) = catalog.limits.get(&m.key) {
                 v["limit"] = json!({ "context": context });
@@ -112,7 +121,17 @@ pub(crate) fn save(s: &App) {
         .iter()
         .map(|m| json!({ "type": "document", "info": { "model": { "providerID": m.provider, "model": m.id, "variant": m.variant } } }))
         .collect();
-    let value = json!({ "v": VERSION, "providers": providers, "config": config, "models": models, "agents": agents });
+    let (storage_key, server_id) = super::scope(&server.base, KEY);
+    let value = json!({ "v": VERSION, "server": server_id.as_str(), "providers": providers, "config": config, "models": models, "agents": agents });
     // An unchanged catalog writes nothing (`storage::set`).
-    crate::storage::set_json(GLOBAL, KEY, &value);
+    crate::storage::set_json(GLOBAL, &storage_key, &value);
+}
+
+/// Evicts the consumed `rune.launch.catalog` boot row from storage RAM once post-boot reads
+/// complete, keeping its persisted SQLite/`localStorage` copy intact for the next launch.
+pub(crate) fn evict(server_base: &str) {
+    let (storage_key, _) = super::scope(server_base, KEY);
+    crate::storage::with_storage(move |st| {
+        let _ = st.evict_cold_state(GLOBAL, &storage_key);
+    });
 }

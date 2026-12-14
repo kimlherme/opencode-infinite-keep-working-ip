@@ -70,9 +70,11 @@ pub struct Found {
     pub hash: Option<String>,
 }
 
-/// Reads and checks a manifest against the contract this host implements.
-pub fn parse(src: &str) -> Result<Manifest, String> {
-    let m: Manifest = toml_edit::de::from_str(src).map_err(|e| e.message().to_owned())?;
+/// Build-time JSON form of `plugin.toml` embedded on `wasm32` so `toml_edit` and `winnow` are
+/// omitted from the Wasm module.
+pub const MANIFEST_JSON: &str = "plugin.manifest.json";
+
+fn validate_manifest(m: Manifest) -> Result<Manifest, String> {
     let id_ok = !m.id.is_empty()
         && m.id.len() <= 64
         && m.id.starts_with(|c: char| c.is_ascii_lowercase())
@@ -99,14 +101,37 @@ pub fn parse(src: &str) -> Result<Manifest, String> {
     Ok(m)
 }
 
+/// Reads and checks a TOML manifest against the contract this host implements.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse(src: &str) -> Result<Manifest, String> {
+    let m: Manifest = toml_edit::de::from_str(src).map_err(|e| e.message().to_owned())?;
+    validate_manifest(m)
+}
+
+/// Reads and checks a pre-converted JSON manifest (`plugin.manifest.json`) against the contract
+/// this host implements.
+pub fn parse_json(src: &str) -> Result<Manifest, String> {
+    let m: Manifest = serde_json::from_str(src).map_err(|e| e.to_string())?;
+    validate_manifest(m)
+}
+
 /// Reads an embedded built-in plugin entry `(files, psbc, catalog_table)` into a [`Found`] descriptor.
 pub fn read_embedded(
     files: &'static [(&'static str, &'static str)],
     psbc: &'static [(&'static str, &'static [u8])],
     catalogs: &'static [u8],
 ) -> Option<Found> {
-    let toml = files.iter().find(|(p, _)| *p == "plugin.toml")?.1;
-    Some(match parse(toml) {
+    #[cfg(target_arch = "wasm32")]
+    let parsed = files
+        .iter()
+        .find(|(p, _)| *p == MANIFEST_JSON)
+        .map(|(_, json)| parse_json(json))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let parsed = files
+        .iter()
+        .find(|(p, _)| *p == "plugin.toml")
+        .map(|(_, toml)| parse(toml))?;
+    Some(match parsed {
         Ok(manifest) => Found {
             manifest,
             origin: Origin::Embedded {
@@ -133,6 +158,7 @@ pub fn read_embedded(
 }
 
 /// Scans `dir` for plugin folders (or a single plugin folder when `tier == Tier::Dev`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scan(tier: Tier, dir: &Path) -> Vec<Found> {
     if tier == Tier::Dev && dir.join("plugin.toml").is_file() {
         return read(tier, dir).into_iter().collect();
@@ -145,11 +171,12 @@ pub fn scan(tier: Tier, dir: &Path) -> Vec<Found> {
         .map(|e| e.path())
         .filter(|p| p.join("plugin.toml").is_file())
         .collect();
-    dirs.sort();
+    dirs.sort_unstable();
     dirs.iter().filter_map(|d| read(tier, d)).collect()
 }
 
 /// Reads a single plugin folder `dir` at `tier`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read(tier: Tier, dir: &Path) -> Option<Found> {
     let files = read_files(dir);
     let src = files
@@ -198,11 +225,13 @@ pub fn builtin_message(
 }
 
 fn placeholder(id: &str) -> Manifest {
-    let toml = format!(
-        "id = {id:?}\nname = {id:?}\nversion = \"0.0.0\"\ncontract = \"{}\"\n",
-        ContractVersion::HOST
-    );
-    toml_edit::de::from_str(&toml).unwrap_or_else(|_| unreachable_manifest())
+    let json = serde_json::json!({
+        "id": id,
+        "name": id,
+        "version": "0.0.0",
+        "contract": ContractVersion::HOST.to_string(),
+    });
+    serde_json::from_value(json).unwrap_or_else(|_| unreachable_manifest())
 }
 
 #[allow(clippy::panic)]
@@ -273,7 +302,7 @@ impl Origin {
     pub fn own_catalogs(&self) -> Catalogs {
         match self {
             Origin::Embedded { catalogs, .. } => Catalogs::Table(catalogs),
-            Origin::Dir { files, .. } => Catalogs::folder(files),
+            Origin::Dir { files, .. } => Catalogs::folder_shared(Arc::clone(files)),
         }
     }
 
@@ -309,20 +338,30 @@ impl Origin {
 /// Plugin folder `dir`'s files, by their path relative to it, sorted. Reads the disk: never on the
 /// app's thread.
 pub fn read_files(dir: &Path) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort();
-    out
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = dir;
+        Vec::new()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort_unstable();
+        out
+    }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
-    for path in std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-    {
-        if path.is_dir() {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        // The entry's type comes with the directory read (no `stat` per entry); only a symlink
+        // still follows its target, so a linked folder is walked as `path.is_dir()` did.
+        let is_dir = entry
+            .file_type()
+            .map_or_else(|_| path.is_dir(), |t| t.is_dir() || (t.is_symlink() && path.is_dir()));
+        if is_dir {
             walk(root, &path, out);
             continue;
         }
@@ -337,13 +376,15 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
 
 /// `path` under plugin folder `root`, `/`-separated.
 pub fn relative(root: &Path, path: &Path) -> Option<String> {
-    let rel: Vec<String> = path
-        .strip_prefix(root)
-        .ok()?
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    Some(rel.join("/"))
+    let rel = path.strip_prefix(root).ok()?;
+    let mut out = String::with_capacity(rel.as_os_str().len());
+    for (i, c) in rel.components().enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(&c.as_os_str().to_string_lossy());
+    }
+    Some(out)
 }
 
 /// Whether `path` is a runnable JavaScript, JSX, TypeScript, or TSX module (skipping `.d.ts`
@@ -446,7 +487,10 @@ fn script_sources_with_psbc<'a>(
         }
     };
     let mut sources = files
-        .filter(|(p, _)| keep_script(p) || p.ends_with(".json"))
+        .filter(|(p, _)| {
+            let skip_manifest = cfg!(target_arch = "wasm32") && *p == MANIFEST_JSON;
+            keep_script(p) || (p.ends_with(".json") && !p.starts_with("locales/") && !skip_manifest)
+        })
         .fold(rune_psychoscript::Sources::new(), |s, (p, text)| s.with(p, text))
         .folder(folder)
         .entry(entry);

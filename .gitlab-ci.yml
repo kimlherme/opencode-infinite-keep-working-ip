@@ -1,12 +1,18 @@
 # Runs the Rust tests and the TypeScript typecheck for opencode-app on merge requests only, and only when
-# the MR touches the app or this file. No second run on main after the merge: the Free plan has 400
-# compute minutes a month and the MR pipeline already tested the change.
+# the MR touches the app or this file. No second run on main after the merge: the MR pipeline already
+# tested the change.
+#
+# Both jobs carry the `selfhosted` tag so the project's own runner picks them up instead of the shared
+# ones: the shared pool's monthly minutes run out and every pipeline then fails with
+# `ci_quota_exceeded` before it starts, which reads like a broken test suite but is only a spent quota.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         - opencode-app/**/*
         - .gitlab-ci.yml
+        - opencode-infinite.sh
+        - OpenCode Infinite.bat
     - when: never
 
 stages:
@@ -15,6 +21,8 @@ stages:
 "cargo test":
   stage: test
   image: rust:1.100-bookworm
+  tags:
+    - selfhosted
   variables:
     # GitLab only caches paths inside the project dir; the image's /usr/local/cargo was never saved.
     CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
@@ -36,6 +44,8 @@ stages:
 typecheck:
   stage: test
   image: oven/bun:1.4.4
+  tags:
+    - selfhosted
   cache:
     key: bun
     paths:
@@ -44,5 +54,14 @@ typecheck:
     - cd opencode-app
   script:
     - bun install --frozen-lockfile
-    # One tsc at a time: three in parallel run the shared runner out of memory (exit 137).
+    # One tsc at a time: the runner has two cores, and three in parallel are what took the shared
+    # runner out of memory (exit 137).
     - bun turbo typecheck:tsc --concurrency=1
+
+launcher-syntax:
+  stage: test
+  image: bash:5
+  tags:
+    - selfhosted
+  script:
+    - bash -n opencode-infinite.sh

@@ -536,8 +536,11 @@ warp_svc_ensure(){
 warp_up(){
   command -v warp-cli >/dev/null || { log 'warp-cli missing'; return 1; }
   warp_svc_ensure || { log 'warp-svc is not running and could not be started (sudo)'; return 1; }
-  warp_wc registration show >/dev/null 2>&1 || warp_wc registration new
-  warp_wc mode proxy; warp_wc proxy port "$PROXY_PORT"; warp_wc connect
+  PROXY_URL=""
+  warp_wc registration show >/dev/null 2>&1 || warp_wc registration new || { log 'WARP registration failed'; return 1; }
+  warp_wc mode proxy || { log 'WARP proxy mode failed'; return 1; }
+  warp_wc proxy port "$PROXY_PORT" || { log 'WARP proxy port failed'; return 1; }
+  warp_wc connect || { log 'WARP connect failed'; return 1; }
   local i; for i in $(seq 1 "$WARP_WAIT"); do
     { warp-cli --accept-tos status 2>/dev/null || sudo -n warp-cli --accept-tos status 2>/dev/null; } | grep -q 'Connected' && break
     sleep 1
@@ -546,11 +549,12 @@ warp_up(){
   # Connected and answering the trace is not enough: the gateway has to complete TLS through the same proxy, or the
   # chat dies on "SSL handshake failed ... net_error -202" seconds later.
   PROXY_URL="http://127.0.0.1:$PROXY_PORT"
-  gateway_ok
+  gateway_ok || { PROXY_URL=""; return 1; }
 }
 warp_rotate(){
   command -v warp-cli >/dev/null || return 1
-  warp_wc registration delete; warp_wc registration new || return 1
+  warp_wc registration delete || return 1
+  warp_wc registration new || return 1
   warp_up
 }
 
@@ -603,17 +607,25 @@ tor_rotate(){ tor_stop; port_wait "$TOR_SOCKS_PORT" down 5; tor_start && tor_che
 
 # ---------------------------------------------------------------- egress: PROXY list
 proxy_pick(){ # the list is a URL or a local file, any format: every ip:port in it is a candidate
-  local raw list p code tries=0
-  if [ -f "$PROXY_LIST_URL" ]; then raw=$(cat "$PROXY_LIST_URL"); else raw=$(curl -s -m 20 "$PROXY_LIST_URL"); fi
+  local raw list p code tries=0 remaining deadline=$((SECONDS + 60))
+  if [ -f "$PROXY_LIST_URL" ]; then
+    raw=$(head -c 1048576 "$PROXY_LIST_URL")
+  else
+    raw=$(curl -fsS -m 20 --max-filesize 1048576 "$PROXY_LIST_URL" | head -c 1048576)
+  fi
   if [ "$PROXY_LIST_MIN_BYTES" -gt 0 ] && [ "$(printf '%s' "$raw" | wc -c)" -lt "$PROXY_LIST_MIN_BYTES" ]; then log 'proxy list smaller than PROXY_LIST_MIN_BYTES'; return 1; fi
   list=$(printf '%s' "$raw" | grep -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{2,5}' | sort -u | shuf | head -n 200)
   [ -n "$list" ] || { log 'proxy list empty'; return 1; }
   while IFS= read -r p; do
     tries=$(( tries + 1 )); [ "$tries" -gt "$PROXY_TRY_MAX" ] && break
-    curl -s -m "$PROXY_PROBE_TIMEOUT" -x "http://$p" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q '^ip=' || continue
+    remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ] || break
+    [ "$remaining" -gt "$PROXY_PROBE_TIMEOUT" ] && remaining=$PROXY_PROBE_TIMEOUT
+    curl -s -m "$remaining" -x "http://$p" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q '^ip=' || continue
     if [ "$PROXY_API_CHECK" = 1 ]; then
-      code=$(curl -s -o /dev/null -w '%{http_code}' -m "$PROXY_PROBE_TIMEOUT" -x "http://$p" "$PROXY_API_CHECK_URL")
-      [ "$code" = 000 ] && continue
+      remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ] || break
+      [ "$remaining" -gt "$PROXY_PROBE_TIMEOUT" ] && remaining=$PROXY_PROBE_TIMEOUT
+      code=$(curl -s -o /dev/null -w '%{http_code}' -m "$remaining" -x "http://$p" "$PROXY_API_CHECK_URL") || continue
+      case "$code" in 2*|3*|401|403|404) ;; *) continue;; esac
     fi
     PROXY_URL="http://$p"; return 0
   done <<< "$list"
@@ -966,6 +978,22 @@ other_open(){ # 0 = another live launcher holds the lock
 }
 lock_take(){ printf '%s %s\n' "$$" "$(pid_start $$)" > "$LOCK"; }
 lock_free(){ local p; [ -s "$LOCK" ] && read -r p _ < "$LOCK" && [ "$p" = "$$" ] && rm -f "$LOCK"; return 0; }
+# ---- setup/update in progress: whoever mutates the install (npm i -g, pkg_install, self-update)
+# holds SETUP_LOCK (flock) for the duration, and a launch refuses to start against a half-swapped
+# binary. Kernel-held, so a crashed installer never leaves a stale guard behind; without flock
+# (non-Linux) both are no-ops and the checks below simply pass.
+SETUP_LOCK="$STATE_DIR/setup.lock"
+setup_busy(){ # 0 = no setup running, 1 = one is running in another window
+  command -v flock >/dev/null 2>&1 || return 0
+  ( exec 9>"$SETUP_LOCK"; flock -n 9 ) 2>/dev/null || return 1
+  return 0
+}
+setup_take(){ # 0 = held by this process until setup_free, 1 = already held elsewhere
+  command -v flock >/dev/null 2>&1 || return 0
+  exec 9>"$SETUP_LOCK"
+  flock -n 9 || { exec 9>&-; return 1; }
+}
+setup_free(){ exec 9>&- 2>/dev/null; return 0; }
 other_window_check(){ # 0 = go on, 1 = stop. Auto never asks: ASK opens anyway
   local choice=$OC_OTHER_WINDOW
   other_open || return 0
@@ -994,6 +1022,7 @@ run_session_inner(){ # run_session_inner <folder> [opencode args...]
   [ -d "$folder" ] || { say err "folder not found: $folder"; return 1; }
   printf '%s' "$folder" > "$STATE_DIR/last_folder"  # Auto opens this folder next time
   [ -x "$OC_REAL" ] || { say err 'opencode is not set up. Run "Connect with opencode" first.'; return 1; }
+  setup_busy && { say err 'a setup or update is running. Let it finish, then start OpenCode.'; return 1; }
   APP_EXE=""  # set = desktop mode for this session; the CLI is still needed for the probe
   if [ "$OC_MODE_DEFAULT" = DESKTOP ] && ! APP_EXE=$(app_find); then
     log "desktop app not found (OC_APP=${OC_APP:-empty}, /opt/OpenCode, PATH)"
@@ -1163,12 +1192,17 @@ apply_setup(){ # shims, saved paths and PATH, the same whether the menu or the a
 install_opencode(){ # npm into ~/.local first, then the official installer; neither needs root
   # `opencode-ai` is the frozen v1 package. The current CLI is `@opencode/cli`; installing the old one makes a fresh
   # Linux machine run a v1 binary against a v2 database. The official installer is the fallback.
+  setup_take || { say err 'another setup is already running. Nothing was installed.'; return 1; }
+  local rc=1
   command -v npm >/dev/null && timeout 900 npm i -g --prefix "$HOME/.local" @opencode/cli@latest --allow-scripts=@opencode/cli >>"$INSTALL_LOG" 2>&1
-  find_real_opencode && return 0
-  curl -fsSL -m 120 https://opencode.ai/install -o "$STATE_DIR/opencode-install.sh" \
-    && XDG_BIN_DIR="$HOME/.local/bin" bash "$STATE_DIR/opencode-install.sh" >>"$INSTALL_LOG" 2>&1
-  find_real_opencode && return 0
-  say err "opencode could not be installed. Log: $INSTALL_LOG"; return 1
+  if find_real_opencode; then rc=0
+  elif curl -fsSL -m 120 https://opencode.ai/install -o "$STATE_DIR/opencode-install.sh" \
+    && XDG_BIN_DIR="$HOME/.local/bin" bash "$STATE_DIR/opencode-install.sh" >>"$INSTALL_LOG" 2>&1 \
+    && find_real_opencode; then rc=0
+  fi
+  setup_free
+  [ "$rc" = 0 ] || say err "opencode could not be installed. Log: $INSTALL_LOG"
+  return $rc
 }
 ensure_deps(){ # installs what is missing, each step on its own: a failed step never stops the next one
   # WARP is optional. The launcher never installs it: without it, Auto simply uses Tor or a proxy, exactly like the
@@ -1194,10 +1228,13 @@ ensure_deps(){ # installs what is missing, each step on its own: a failed step n
     did=1
     if [ -z "$m" ]; then say err "no apt, dnf, pacman or zypper here. Install by hand: ${want[*]}"
     elif sudo_ok; then
-      say warn "installing what is missing. Keep this window open. Log: $INSTALL_LOG"
-      pkg_refresh
-      if [ ${#want[@]} -gt 0 ]; then pkg_install "${want[@]}" || say err 'some packages failed. The log has the details.'; fi
-      if [ "$priv_new" = 1 ] && command -v systemctl >/dev/null; then with_tty "${SUDO[@]}" systemctl disable --now privoxy >>"$INSTALL_LOG" 2>&1; fi
+      if setup_take; then
+        say warn "installing what is missing. Keep this window open. Log: $INSTALL_LOG"
+        pkg_refresh
+        if [ ${#want[@]} -gt 0 ]; then pkg_install "${want[@]}" || say err 'some packages failed. The log has the details.'; fi
+        if [ "$priv_new" = 1 ] && command -v systemctl >/dev/null; then with_tty "${SUDO[@]}" systemctl disable --now privoxy >>"$INSTALL_LOG" 2>&1; fi
+        setup_free
+      else say err 'another setup is already running. Nothing was installed.'; fi
     else say err "no sudo for this user. Install by hand: ${want[*]}"; fi
   fi
   if ! find_real_opencode; then did=1; say warn 'installing opencode...'; install_opencode; fi
@@ -1369,9 +1406,11 @@ update_launcher(){ # newest GitLab release only; the file must match SHA256SUMS 
   { [ -n "$new" ] && [ "$new" != "$VERSION" ] && [ "$(printf '%s\n%s\n' "$VERSION" "$new" | sort -V | tail -n1)" = "$new" ]; } || { rm -f "$SELF.new"; return 0; }
   confirm "Update the launcher from $VERSION to $new? This script is backed up first." || { rm -f "$SELF.new"; return 0; }
   bash -n "$SELF.new" || { rm -f "$SELF.new"; say err 'the new copy failed the syntax check. Nothing changed.'; pause; return 0; }
-  cp "$SELF" "$SELF.bak" && mv "$SELF.new" "$SELF" && chmod +x "$SELF" || { say err 'could not replace the script.'; pause; return 0; }
+  setup_take || { rm -f "$SELF.new"; say err 'another setup is already running. Nothing changed.'; pause; return 0; }
+  cp "$SELF" "$SELF.bak" && mv "$SELF.new" "$SELF" && chmod +x "$SELF" || { setup_free; rm -f "$SELF.new"; say err 'could not replace the script.'; pause; return 0; }
   [ "$SETUP_DONE" = 1 ] && [ -x "$OC_REAL" ] && write_shims
   log "launcher updated $VERSION -> $new"
+  setup_free
   stty sane 2>/dev/null
   exec bash "$SELF" "${ARGS[@]}"
 }
@@ -1385,7 +1424,10 @@ update_opencode(){ # offers a newer opencode through npm
   [ -n "$cur" ] && [ -n "$latest" ] && [ "$cur" != "$latest" ] || return 0
   [ "$(printf '%s\n%s\n' "$cur" "$latest" | sort -V | tail -n1)" = "$latest" ] || return 0
   confirm "Update opencode from $cur to $latest through npm?" || return 0
-  with_tty timeout 600 npm i -g --prefix "$HOME/.local" "@opencode/cli@$latest" --allow-scripts=@opencode/cli || say err 'npm update failed.'
+  if setup_take; then
+    with_tty timeout 600 npm i -g --prefix "$HOME/.local" "@opencode/cli@$latest" --allow-scripts=@opencode/cli || say err 'npm update failed.'
+    setup_free
+  else say err 'another setup is already running. Nothing changed.'; fi
   say ok "opencode update step done (was $cur)."; log "opencode update $cur -> $latest"; pause
 }
 check_updates(){ # auto = at start (silent when offline or equal); manual = from the support menu

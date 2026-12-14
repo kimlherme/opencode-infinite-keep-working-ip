@@ -1,6 +1,8 @@
 //! Sidebar › Peek: the closed sidebar peeking over a session from the window's start edge, then
 //! sliding back. R replays it; P and L peek and leave by hand, and D docks from the peek.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use super::*;
 use crate::layout_state::PeekEvent;
 use crate::stories::{Story, Trigger, replay, stage};
@@ -127,11 +129,11 @@ fn view(s: &App, p: &Pal) -> El {
         .clip_soft(0.0)
         .child(sidebar_region(s, p))
         .child(panel)
-        .children((*s.sidebar_open).then(|| resize_handle(*s.sidebar_w)))
+        .children((*s.sidebar_open).then(|| resize_handle(s, sidebar::effective_w(s))))
         .children(peek(s))
-        .children(chrome().sidebar_header().then(|| sidebar_toggle(s, p, *s.sidebar_open, *s.sidebar_w)))
+        .children(chrome().sidebar_header().then(|| sidebar_toggle(s, p, *s.sidebar_open, sidebar::effective_w(s))))
 }
 
 rune_register::register!(crate::stories::STORY_LIST: Story = [
-    Story { path: "Sidebar/Peek", scene: |s| stage(s, view), knobs: &[super::PEEK_KNOBS], keys: KEYS, variants: &[("Peek", 0), ("Resize", 1), ("Switch lists", 2), ("Scroll lists", 3), ("Overflow", 4)] },
+    Story { path: "Sidebar/Peek", scene: |s| stage(s, view), knobs: &[], keys: KEYS, variants: &[("Peek", 0), ("Resize", 1), ("Switch lists", 2), ("Scroll lists", 3), ("Overflow", 4)] },
 ]);

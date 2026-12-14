@@ -3,13 +3,13 @@
 //! update (`--apply-update`).
 //!
 //! ```text
-//! %LOCALAPPDATA%\Programs\OpenCode Rune\               the install root (the updater swaps it whole)
+//! %LOCALAPPDATA%\Programs\ai.opencode.desktop\         default stable install root (the updater swaps it whole)
 //!   opencode-desktop.exe                               icon, version and manifest resources inside
 //!   install.json                                       the setup's receipt: the updater replaces only this install
 //! Start menu\Programs\OpenCode Infinite (Rune).lnk     AppUserModelID set, so a pin and the
 //! Desktop\OpenCode Infinite (Rune).lnk (optional)      window share one taskbar button
 //! HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<app id>    Apps & features
-//! HKCU\Software\Classes\<app scheme>                   the app's links and toast clicks (never `opencode`)
+//! HKCU\Software\Classes\<app scheme>                   the app's links and toast clicks (`opencode` on stable)
 //! HKCU\Software\Classes\AppUserModelId\<app id>       the toasts' name and icon
 //! ```
 //!
@@ -24,8 +24,16 @@ pub mod resources;
 #[cfg(target_os = "windows")]
 mod win;
 
-pub use product::{EXE, HOMEPAGE, OPENCODE_SCHEME, PUBLISHER, Product, default_name, side_by_side};
+pub use product::{EXE, HOMEPAGE, OPENCODE_SCHEME, PUBLISHER, Product, STABLE_ID, default_name, side_by_side};
 #[cfg(target_os = "windows")]
-pub use win::{Identity, RECEIPT, close_running, has_receipt, installed_by_setup, write_receipt, default_root, installed_root, other_installs, refresh, register, remove_dir, repair_scheme, running_under, settle_identity, unregister};
+pub use win::{
+    Identity, InstallLocation, LEGACY_READY_GRACE, RECEIPT, ReadyOwner, ReadySweepContext,
+    StageReceipt, bundle_version, clear_stage_receipt, close_running, default_root, file_sha256,
+    has_receipt, installed_by_setup, installed_root, is_superseded_version, other_installs,
+    parse_ready_owner, process_gone, raw_command_line, read_stage_receipt, refresh, register,
+    remove_dir, repair_scheme, running_under, settle_identity, should_retire_legacy_staged,
+    should_retire_ready, stage_receipt_path, strip_prefix_ci, unregister, write_receipt,
+    write_stage_receipt,
+};
 #[cfg(target_os = "windows")]
 pub use win::folders::{documents, downloads, local_app_data, protected_folders, roaming_app_data};
