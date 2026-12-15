@@ -57,7 +57,27 @@ const BURNED_MAX: usize = 200;
 const BURNED_FORGET_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 const LOCK_TTL_MS: f64 = 5.0 * 60_000.0;
 const TRACE: &str = "https://www.cloudflare.com/cdn-cgi/trace";
-const PROBE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
+/// Where the probe lands when nothing names a model. The metered gateway is upstream's choice, but
+/// an install whose gateway is already limited probes a route that cannot answer: every rotation
+/// then reports `limit` and no address is ever verified. `probeModel` in `infinite.json` (or
+/// `OPENCODE_PROBE_MODEL`) points the probe at a provider this install can actually reach.
+const PROBE_MODEL_DEFAULT: &str = "opencode/deepseek-v4.1-flash-free";
+
+/// The model a probe asks. Falls back to the default only when the setting is empty, so a build
+/// with no `probeModel` behaves exactly like upstream.
+pub(super) fn probe_model() -> String {
+    if let Ok(env) = std::env::var("OPENCODE_PROBE_MODEL") {
+        let env = env.trim();
+        if !env.is_empty() {
+            return env.to_string();
+        }
+    }
+    let saved = load_saved().probe_model;
+    if saved.trim().is_empty() {
+        return PROBE_MODEL_DEFAULT.to_string();
+    }
+    saved
+}
 const LIMIT_ERROR: &str = "provider.free-limit";
 const LIMIT_FRESH_MS: f64 = 60_000.0;
 const RENDERER_QUIET_MS: f64 = 5_000.0;
@@ -106,6 +126,8 @@ pub(self) struct Saved {
     rotate_forever: bool,
     /// Opt-in: automatically run `/goal resume` when a paused goal failed from free usage limit.
     auto_resume_goal: bool,
+    /// `providerID/modelID` a rotation probe asks. Empty means `PROBE_MODEL_DEFAULT`.
+    probe_model: String,
     /// The hosted proxy the URnetwork mode is using, with its token in the userinfo, and the client
     /// id the API knows it by. Kept between runs so coming back needs no API call.
     urn_proxy: String,
@@ -320,6 +342,7 @@ pub(self) fn load_saved() -> Saved {
             chain_proxies_via_warp: raw["chainProxiesViaWarp"].as_bool().unwrap_or(false),
             rotate_forever: raw["rotateForever"].as_bool().unwrap_or(false),
             auto_resume_goal: raw["autoResumeGoal"].as_bool().unwrap_or(false),
+            probe_model: raw["probeModel"].as_str().unwrap_or("").trim().to_string(),
             urn_proxy: raw["urnProxy"].as_str().unwrap_or("").to_string(),
             urn_client: raw["urnClient"].as_str().unwrap_or("").to_string(),
         },
@@ -371,6 +394,7 @@ pub(self) fn save_saved(s: &Saved) {
         "chainProxiesViaWarp": s.chain_proxies_via_warp,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
+        "probeModel": s.probe_model,
     });
     // Written beside the file and renamed over it, so a reader never sees it half-written.
     // Windows refuses the rename while another process reads the file; then it is written in place.
@@ -626,8 +650,73 @@ pub(self) fn remember_result(res: Value) -> Value {
         if let Ok(mut g) = st().lock() {
             g.known.insert(mode, ip.to_string());
         }
+        note_egress(ip);
     }
     res
+}
+
+/// The identity epoch the `EgressIdentity` plugin salts session ids with. A new exit address has to
+/// mint a new epoch or the same `ses_` hash rides out across addresses and the provider still
+/// groups the chat as one session — the IP changes and nothing else does.
+fn egress_epoch_file() -> PathBuf {
+    state_dir().join("egress-epoch")
+}
+
+fn egress_ip_file() -> PathBuf {
+    state_dir().join("egress-ip")
+}
+
+/// The address this process already stamped, so a reconnect on the same exit writes nothing.
+static EGRESS_STAMPED: Mutex<Option<String>> = Mutex::new(None);
+
+/// `N-T`: the counter the previous epoch carried, bumped, plus the time it was minted. A file that
+/// is missing, empty or malformed reads as counter zero, so an unreadable epoch starts the count
+/// over instead of carrying a value nobody can parse.
+fn next_epoch(previous: &str, unix_secs: u64) -> String {
+    let counter = previous
+        .split('-')
+        .next()
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(0);
+    format!("{}-{}", counter.saturating_add(1), unix_secs)
+}
+
+/// Mints a new identity epoch when `ip` differs from the one last stamped. Every path that records
+/// an exit reaches this through `remember_result`, so Tor, the proxy lists, Psiphon and Lantern
+/// rotate the identity exactly like WARP does. A write that fails leaves the previous epoch in
+/// place: the plugin then keeps hashing under it, which is a stale identity, not a broken one.
+pub(self) fn note_egress(ip: &str) {
+    if ip.is_empty() {
+        return;
+    }
+    {
+        let mut stamped = EGRESS_STAMPED.lock().unwrap_or_else(|p| p.into_inner());
+        if stamped.as_deref() == Some(ip) {
+            return;
+        }
+        *stamped = Some(ip.to_string());
+    }
+    let dir = state_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    // The file survives a restart, so an unchanged exit after a relaunch keeps its epoch and the
+    // chat keeps its cache affinity instead of re-identifying on every launch.
+    if std::fs::read_to_string(egress_ip_file())
+        .is_ok_and(|seen| seen.trim() == ip)
+    {
+        return;
+    }
+    let previous = std::fs::read_to_string(egress_epoch_file()).unwrap_or_default();
+    let epoch = next_epoch(previous.trim(), (now_ms() / 1000.0) as u64);
+    // Written beside the file and renamed over it: the sidecar reads this on every request, and a
+    // half-written value would hash one request under a different identity than the next.
+    let tmp = dir.join(format!("egress-epoch.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, &epoch).is_err() || std::fs::rename(&tmp, egress_epoch_file()).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let _ = std::fs::write(egress_ip_file(), ip);
 }
 
 /// Port of `getOptions` (`infinite.ts:181`).
@@ -650,6 +739,7 @@ pub fn get_options() -> Result<Value, String> {
         "chainProxiesViaWarp": s.chain_proxies_via_warp,
         "rotateForever": s.rotate_forever,
         "autoResumeGoal": s.auto_resume_goal,
+        "probeModel": s.probe_model,
     }))
 }
 
@@ -785,6 +875,15 @@ pub async fn set_options(next: Value) -> Result<Value, String> {
         Some("builtin") => "builtin".into(),
         _ => "auto".into(),
     };
+    if let Some(v) = next["probeModel"].as_str() {
+        let v = v.trim();
+        // `providerID/modelID` or empty. A value without a slash cannot address a model, so it is
+        // dropped instead of stored: a probe pointed at nonsense never verifies an address.
+        s.probe_model = match v.split_once('/') {
+            Some((pid, mid)) if !pid.is_empty() && !mid.is_empty() => v.to_string(),
+            _ => String::new(),
+        };
+    }
     if let Some(b) = next["warpStable"].as_bool() {
         s.warp_stable = b;
     }
@@ -1683,6 +1782,9 @@ pub async fn check_ip() -> Result<Value, String> {
         } else {
             String::new()
         };
+        // The 15 s watchdog sees an exit that moved without the app rotating it (the Cloudflare app
+        // reconnecting on its own, a tunnel the person restarted). Same epoch rule as a rotation.
+        note_egress(&addr);
         return Ok(serde_json::json!({ "ok": true, "ip": addr, "message": note }));
     }
     let (last, is_locked, note) = st()

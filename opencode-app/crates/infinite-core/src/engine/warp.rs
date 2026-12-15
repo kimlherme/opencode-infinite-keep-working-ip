@@ -6,6 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -348,6 +349,7 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
     // outage) means "not now", not "never". Backing off here is what keeps a refused
     // registration from becoming a failed rotation and a run of probe sessions in a row.
     let mut last_err = unreachable();
+    let mut refused_429 = false;
     for attempt in 0..3u32 {
         // The direct attempt first, then IPv4-only: some networks break IPv6 without saying so.
         let resp = match send_reg(false).await {
@@ -394,13 +396,21 @@ pub(crate) async fn register_warp_profile() -> Result<Value, String> {
         last_err = if (200..300).contains(&status) {
             format!("Cloudflare answered the WARP registration without an address (HTTP {status}).")
         } else if status == 429 {
+            refused_429 = true;
             "Cloudflare refused the WARP registration (HTTP 429, rate limited).".to_string()
         } else {
             format!("Cloudflare refused the WARP registration (HTTP {status}).")
         };
         match registration_retry_delay(status, attempt, retry_after) {
             Some(d) => tokio::time::sleep(d).await,
-            None => return Err(last_err),
+            None => {
+                if refused_429 {
+                    // The mint itself is what the limiter counts. Pausing it keeps the rotation on
+                    // the bundled tunnel's cached profile instead of digging the block deeper.
+                    mark_registration_blocked();
+                }
+                return Err(last_err);
+            }
         }
     }
     Err(last_err)
@@ -944,14 +954,29 @@ async fn connect_warp_cancellable(cancel_at: Option<u64>) -> (Value, Option<Stri
     }
     let mut reg_ok = run_warp(&["registration", "show"]).await.0;
     if !reg_ok {
-        for wait_ms in [0u64, 2000, 4000, 8000, 12000, 16000] {
+        // A refused registration means the IP is already on Cloudflare's limiter: retrying sooner
+        // than the window only re-triggers it (six fresh keys in 42 seconds is what burned the
+        // user's machine into a permanent 429). Two attempts, ten seconds apart, then the bundled
+        // tunnel or the next engine mode takes over.
+        if registration_blocked() {
+            return client_failed(serde_json::json!({
+                "ok": false,
+                "message": "Cloudflare is refusing new WARP registrations from this network right now (HTTP 429). The built-in tunnel or another mode takes over; try Change IP again later."
+            }), cancel_at).await;
+        }
+        for wait_ms in [0u64, 10_000] {
             if wait_ms > 0
                 && super::cancellable_sleep(Duration::from_millis(wait_ms), cancel_at).await
             {
                 return (serde_json::json!({ "ok": false, "stopped": true, "message": "Stopped." }), None);
             }
-            if run_warp(&["registration", "new"]).await.0 {
+            let (new_ok, new_out) = run_warp(&["registration", "new"]).await;
+            if new_ok {
                 reg_ok = true;
+                break;
+            }
+            if registration_refused(&new_out) {
+                mark_registration_blocked();
                 break;
             }
         }
@@ -1035,6 +1060,38 @@ fn registration_is_free(show: &str) -> bool {
     })
 }
 
+/// Cloudflare rate-limits new device registrations per exit IP (HTTP 429 on `ConsumerRegistration`).
+/// Every retry with a fresh key re-triggers the limiter and digs the block deeper — the user log
+/// showed nine refused registrations in seven minutes with the daemon left unregistered. Once a
+/// refusal comes back, registration pauses for this long and the bundled tunnel (a cached profile
+/// reconnects without the API) or another engine mode carries the traffic instead.
+const REG_BLOCK_MS: u64 = 15 * 60_000;
+static REG_BLOCKED_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// True while a refused registration is still fresh enough that another one would only re-trigger
+/// the limiter.
+pub(super) fn registration_blocked() -> bool {
+    now_ms() < REG_BLOCKED_UNTIL.load(Ordering::Relaxed)
+}
+
+fn mark_registration_blocked() {
+    REG_BLOCKED_UNTIL.store(now_ms() + REG_BLOCK_MS, Ordering::Relaxed);
+}
+
+/// The shapes a refusal takes: warp-cli's API error text and the bundled tunnel's own register
+/// error ("Cloudflare refused the WARP registration (HTTP 429).").
+fn registration_refused(out: &str) -> bool {
+    let l = out.to_ascii_lowercase();
+    l.contains("429") || l.contains("rate limit") || l.contains("too many requests") || l.contains("exceeded")
+}
+
 pub(super) async fn new_warp_registration() -> (Value, Option<String>) {
     new_warp_registration_cancellable(None).await
 }
@@ -1052,6 +1109,13 @@ async fn new_warp_registration_cancellable(cancel_at: Option<u64>) -> (Value, Op
     }
     run_warp(&["disconnect"]).await;
     drop_gate_tunnels();
+    // Deleting the registration to mint a new one is exactly the call Cloudflare rate-limits, and
+    // the machine ends up with no registration at all when it is refused. While the block is
+    // fresh, rotate through the bundled tunnel instead: a cached profile reconnects without the
+    // registration API, and Auto falls through to Psiphon or Lantern for a genuinely new exit.
+    if registration_blocked() {
+        return connect_builtin(true, cancel_at).await;
+    }
     if registration_is_free(&run_warp(&["registration", "show"]).await.1) {
         run_warp(&["registration", "delete"]).await;
         for _ in 0..15 {
@@ -1082,6 +1146,11 @@ pub(super) async fn rotate_warp_cancellable(cancel_at: Option<u64>) -> Value {
         if last["stopped"].as_bool() == Some(true) || last["ok"].as_bool() != Some(true) {
             return last;
         }
+        // Eight tries are eight fresh registrations; once the limiter answers, the rest of the
+        // loop is only more fuel.
+        if registration_blocked() {
+            return last;
+        }
         if want.is_empty()
             || last_loc
                 .as_deref()
@@ -1110,7 +1179,8 @@ pub(super) async fn rotate_warp_cancellable(cancel_at: Option<u64>) -> Value {
 mod tests {
     use super::{
         WARP_ENDPOINTS, build_wireproxy_conf, clean_log_line, client_mode_arg, endpoint_candidates,
-        handshake_unanswered, registration_is_free, registration_retry_delay, warp_traced,
+        handshake_unanswered, registration_blocked, registration_is_free, registration_refused,
+        registration_retry_delay, warp_traced,
     };
 
     #[test]
@@ -1132,6 +1202,26 @@ mod tests {
         use std::time::Duration;
         assert_eq!(registration_retry_delay(429, 0, Some(7)), Some(Duration::from_secs(7)));
         assert_eq!(registration_retry_delay(429, 0, Some(60)), Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_refused_registration_is_recognised_in_both_error_shapes() {
+        assert!(registration_refused("Cloudflare refused the WARP registration (HTTP 429)."));
+        assert!(registration_refused("Error: API returned rate limit response"));
+        assert!(registration_refused("too many requests"));
+        assert!(!registration_refused("Cloudflare refused the WARP registration (HTTP 500)."));
+        assert!(!registration_refused("Unable to reach the Cloudflare API."));
+        assert!(!registration_refused(""));
+    }
+
+    #[test]
+    fn the_registration_block_expires_on_its_own() {
+        use super::{REG_BLOCK_MS, now_ms};
+        assert!(!registration_blocked());
+        super::REG_BLOCKED_UNTIL.store(now_ms() + REG_BLOCK_MS - 1_000, std::sync::atomic::Ordering::Relaxed);
+        assert!(registration_blocked());
+        super::REG_BLOCKED_UNTIL.store(now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(!registration_blocked());
     }
 
     #[test]

@@ -1,25 +1,42 @@
 name: build-linux
 
-# Builds the patched opencode-desktop on a GitHub-hosted runner and publishes the binary as a
-# downloadable Actions artifact.
+# Builds the patched Rune bundle on a GitHub-hosted runner: the desktop shell, the CLI it runs as
+# its background service, and the identity plugin inside that CLI.
 #
-# Why a workflow: this machine's 7.5 GB RAM is not enough to link the full Rune desktop, and the
-# cloud runners have 16 GB. Run it from the Actions tab (or `gh workflow run build-linux`).
+# Why a workflow: this machine's 7.5 GB RAM is not enough to link the full Rune desktop.
 #
-# The artifact is the Linux x86_64 `opencode-desktop` binary from `release-quick`. Replace the one
-# in ~/.local/share/rune-opencode-portable/2.65.0/ with it (back up the original first).
+# The CLI is not optional. `EgressIdentityPlugin` lives in `packages/core` and is bundled into
+# `opencode-cli`, which the desktop stages as its sidecar — a run that built only the shell would
+# ship a stock sidecar with no identity layer, and the patch would look applied while doing nothing.
+# The artifact is the whole `dist/rune` bundle, so the two binaries stay in step.
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, rune-2.65.0]
     paths:
       - "opencode-app/crates/infinite-core/**"
+      - "opencode-app/packages/core/src/plugin/**"
+      - "opencode-app/packages/core/test/plugin/**"
+      - "opencode-app/packages/cli/**"
+      - "opencode-app/script/build-rune.ts"
       - ".github/workflows/build-linux.yml"
 
 concurrency:
   group: build-linux-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  OPENCODE_CHANNEL: latest
+  OPENCODE_VERSION: 2.65.0
+  OPENCODE_RUNE_BUILD_CHANNEL: latest
+  OPENCODE_RUNE_VERSION: 2.65.0
+  # `.cargo/config.toml` pins the target directory at `C:/Temp/oc-rs-t`. Both cargo and the
+  # `cargo metadata` call inside build-rune.ts read this instead.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/oc-rs-t
 
 jobs:
   build:
@@ -36,55 +53,105 @@ jobs:
           sudo apt-get clean
           df -h /
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: opencode-app/package.json
+
       - name: Install Rust 1.99.1
         run: |
           rustup toolchain install 1.99.1 --profile minimal
           rustup default 1.99.1
           rustc --version
+          cargo --version
 
       - name: Rust cache (registry and git only)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: opencode-app -> ${{ runner.temp }}/oc-rs-t
+          workspaces: opencode-app -> ${{ github.workspace }}/oc-rs-t
           cache-targets: false
           cache-on-failure: true
 
-      - name: Build opencode-desktop (release-quick)
+      - name: Install workspace dependencies
         working-directory: opencode-app
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/oc-rs-t
-          OPENCODE_RUNE_BUILD_CHANNEL: latest
-          OPENCODE_RUNE_VERSION: 2.65.0
+        run: bun install --os=linux --cpu=x64
+
+      # wireproxy is gitignored (a 10 MB third-party binary) but the built-in WARP tunnel needs the
+      # matching ELF at runtime. Fetch the pinned release instead of committing it.
+      - name: Fetch wireproxy
         run: |
-          set -o pipefail
-          cargo build --profile release-quick -p opencode-desktop -j 4 2>&1 | tail -n 200
+          set -euo pipefail
+          mkdir -p opencode-app/packages/desktop/resources/bin
+          curl -fsSL -o "$RUNNER_TEMP/wireproxy_linux_amd64.tar.gz" \
+            "https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_linux_amd64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/wireproxy_linux_amd64.tar.gz" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/wireproxy" \
+            "opencode-app/packages/desktop/resources/bin/wireproxy-linux-x64"
+          ls -l opencode-app/packages/desktop/resources/bin/
+
+      # The plugin ships inside this binary, so it is built from source here and never taken from a
+      # published release. `buildAppArchive` builds the web UI on the way through.
+      - name: Build CLI
+        working-directory: opencode-app/packages/cli
+        run: bun run script/build.ts --single --baseline
+
+      - name: Test the identity plugin
+        working-directory: opencode-app/packages/core
+        run: bun run test plugin/egress-identity
 
       - name: Test infinite-core
         working-directory: opencode-app
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/oc-rs-t
         run: cargo test -p infinite-core
 
-      - name: Inspect binary
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/oc-rs-t
-        run: |
-          BIN="$CARGO_TARGET_DIR/release-quick/opencode-desktop"
-          ls -lh "$BIN"
-          file "$BIN"
-          sha256sum "$BIN" | tee "$RUNNER_TEMP/SHA256SUMS.txt"
-          # The old keep-working-ip patch and the real rotation path, both present in the source
-          # this binary was built from.
-          grep -n "let reused = ip" opencode-app/crates/infinite-core/src/engine/probe.rs
-          grep -n "fn keep_current_address" opencode-app/crates/infinite-core/src/engine/mod.rs
-          grep -n "fn registration_retry_delay" opencode-app/crates/infinite-core/src/engine/warp.rs
+      - name: Build the Rune bundle
+        working-directory: opencode-app
+        run: bun run script/build-rune.ts --profile release-quick --out dist/rune
 
-      - name: Upload binary
+      # A build that lost any of these is not the build this workflow exists to produce.
+      - name: Verify the bundle
+        working-directory: opencode-app
+        run: |
+          set -euo pipefail
+          BIN="$CARGO_TARGET_DIR/release-quick/opencode-desktop"
+          CLI="dist/rune/opencode-cli"
+          test -x "$BIN" || { echo "missing $BIN"; exit 1; }
+          test -x "$CLI" || { echo "missing $CLI"; exit 1; }
+          test -f "dist/rune/opencode-cli.version" || { echo "missing cli version"; exit 1; }
+          test -x "dist/rune/resources/bin/wireproxy-linux-x64" || { echo "missing wireproxy"; exit 1; }
+
+          # The identity layer has to be inside the CLI, or the desktop runs a sidecar without it.
+          strings -a "$CLI" | grep -q "OPENCODE_EGRESS_SKIP_PROVIDERS" \
+            || { echo "the CLI does not carry EgressIdentityPlugin"; exit 1; }
+
+          # The engine fixes, in the source this binary was built from.
+          grep -q "let reused = ip" crates/infinite-core/src/engine/probe.rs
+          grep -q "fn keep_current_address" crates/infinite-core/src/engine/mod.rs
+          grep -q "fn registration_retry_delay" crates/infinite-core/src/engine/warp.rs
+          grep -q "fn note_egress" crates/infinite-core/src/engine/mod.rs
+          grep -q "fn probe_model" crates/infinite-core/src/engine/mod.rs
+          grep -q "thread_stack_size" crates/infinite-core/src/watch.rs
+          grep -q "REG_BLOCK_MS" crates/infinite-core/src/engine/warp.rs
+
+          echo "--- bundle ---"
+          ls -lh dist/rune dist/rune/resources/bin
+          cat dist/rune/opencode-cli.version
+          echo "--- sha256 ---"
+          sha256sum "$BIN" "$CLI" | tee "$RUNNER_TEMP/SHA256SUMS.txt"
+
+      - name: Package the bundle
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/opencode-rune-linux-x64-2.65.0-keep-ip.tar.gz" \
+            -C opencode-app/dist/rune .
+          ls -lh "$RUNNER_TEMP/opencode-rune-linux-x64-2.65.0-keep-ip.tar.gz"
+          cp "$RUNNER_TEMP/SHA256SUMS.txt" opencode-app/dist/
+
+      - name: Upload bundle
         uses: actions/upload-artifact@v4
         with:
-          name: opencode-desktop-linux-x64-2.65.0-keep-ip
+          name: opencode-rune-linux-x64-2.65.0-keep-ip
           path: |
-            ${{ runner.temp }}/oc-rs-t/release-quick/opencode-desktop
+            ${{ runner.temp }}/opencode-rune-linux-x64-2.65.0-keep-ip.tar.gz
             ${{ runner.temp }}/SHA256SUMS.txt
           compression-level: 0
           retention-days: 14

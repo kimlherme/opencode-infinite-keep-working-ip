@@ -102,6 +102,7 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .thread_stack_size(4 * 1024 * 1024)
             .enable_all()
             .build()
             .expect("infinite tokio runtime")
@@ -146,6 +147,8 @@ struct WatchState {
 
 /// How long a failed rotation waits before it is tried again for chats still waiting.
 const LIMIT_RETRY_MS: u64 = 180_000;
+/// Silence on the event stream that means the subscription is dead but the socket is not.
+const SSE_IDLE: Duration = Duration::from_secs(90);
 /// Automatic retries in a row; after that only a new limit event or the person starts another.
 const LIMIT_RETRIES: u32 = 3;
 
@@ -323,7 +326,16 @@ pub fn start_background_watch(
                         flush_tokens();
                     }
                     let mut buffer: Vec<u8> = Vec::new();
-                    while let Ok(Some(chunk)) = resp.chunk().await {
+                    // An SSE peer that stops writing does not have to close the socket: the read then
+                    // waits forever on an established connection while every limit event goes by
+                    // unseen, and the recovery below never runs again for the life of the process.
+                    // The server heartbeats far inside this window, so silence means a dead
+                    // subscription and dropping out to the reconnect is the right move.
+                    loop {
+                        let chunk = match tokio::time::timeout(SSE_IDLE, resp.chunk()).await {
+                            Ok(Ok(Some(chunk))) => chunk,
+                            _ => break,
+                        };
                         buffer.extend_from_slice(&chunk);
                         while let Some(block) = take_block(&mut buffer) {
                             if let Ok(Value::String(sid)) = limit_session(block.clone())
@@ -464,6 +476,127 @@ fn is_limit_reason(why: &str) -> bool {
     lower.contains("limit")
 }
 
+enum TurnDecision {
+    Abort,
+    Run(Option<super::engine::RecoveryGuard>),
+}
+
+enum RetryStep {
+    RetryMs(u64),
+    Stop,
+    Proceed(Option<super::engine::RecoveryGuard>),
+}
+
+/// Drives the retry sleep iteratively so long waits keep O(1) stack depth.
+async fn run_turn_loop<F>(
+    mut step: F,
+    mut session_id: String,
+    mut from_stream: bool,
+) -> TurnDecision
+where
+    F: FnMut(&str, bool) -> RetryStep,
+{
+    loop {
+        match step(&session_id, from_stream) {
+            RetryStep::Stop => return TurnDecision::Abort,
+            RetryStep::Proceed(guard) => return TurnDecision::Run(guard),
+            RetryStep::RetryMs(retry_ms) => {
+                let cancel_at = rotate_cancel_token();
+                let wait_ms = retry_ms.max(1);
+                let mut elapsed = 0u64;
+                while elapsed < wait_ms {
+                    if rotation_cancelled(cancel_at) || pending_is_empty() {
+                        return TurnDecision::Abort;
+                    }
+                    let chunk = (wait_ms - elapsed).min(250);
+                    tokio::time::sleep(Duration::from_millis(chunk)).await;
+                    elapsed += chunk;
+                }
+                if rotation_cancelled(cancel_at) || pending_is_empty() {
+                    return TurnDecision::Abort;
+                }
+                session_id.clear();
+                from_stream = false;
+            }
+        }
+    }
+}
+
+/// Waits iteratively until `decide()` clears a watch-triggered rotation or cancels it.
+///
+/// Running this as a `loop` instead of recursive `Box::pin(...).await` keeps the Tokio worker
+/// stack at O(1) depth: previously, holding the engine lock for ~13+ minutes stacked ~390 nested
+/// `Future::poll` frames on a 2 MB Windows thread stack and crashed with `0xC00000FD`.
+async fn await_rotation_turn(
+    why: &str,
+    session_id: String,
+    from_stream: bool,
+    on_update: &OnStatusFn,
+) -> TurnDecision {
+    run_turn_loop(
+        |sid, from_s| {
+            let now = now_ms();
+            if !sid.is_empty()
+                && super::engine::is_session_blocked(sid.to_string(), from_s, Some(now))
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+            {
+                return RetryStep::Stop;
+            }
+            if get_options().ok().and_then(|v| v["auto"].as_bool()) != Some(true) {
+                return RetryStep::Stop;
+            }
+            if !sid.is_empty() {
+                pending_insert(sid);
+                // A new limit event starts a new round of automatic retries.
+                wst_lock().retries = 0;
+            }
+            let (last, streak) = {
+                let mut g = wst_lock();
+                if now - g.last > 180_000.0 {
+                    g.streak = 0;
+                }
+                (g.last, g.streak)
+            };
+            let locked = super::engine::lock_holder(Some(now))
+                .ok()
+                .and_then(|v| v.as_str().map(|s| !s.is_empty()))
+                .unwrap_or(false);
+            let decision = decide(serde_json::json!({
+                "now": now,
+                "last": last,
+                "streak": streak,
+                "locked": locked,
+                "pending": !pending_is_empty(),
+            }))
+            .unwrap_or(Value::Null);
+            if let Some(retry_ms) = decision["retryMs"].as_f64() {
+                return RetryStep::RetryMs(retry_ms.max(100.0) as u64);
+            }
+            if decision["run"].as_bool() != Some(true) {
+                if decision["pause"].as_bool() == Some(true) {
+                    let msg =
+                        "auto-rotate paused: 10 rotations in a row, it tries again in 3 minutes"
+                            .to_string();
+                    let _ = auto_status(msg.clone(), Some(true), None);
+                    on_update(StatusEvent {
+                        rotating: false,
+                        recovering: Some(false),
+                        message: msg,
+                        ..Default::default()
+                    });
+                }
+                return RetryStep::Stop;
+            }
+            RetryStep::Proceed(is_limit_reason(why).then(RecoveryGuard::enter))
+        },
+        session_id,
+        from_stream,
+    )
+    .await
+}
+
 async fn trigger_rotate_async(
     why: String,
     session_id: String,
@@ -473,87 +606,11 @@ async fn trigger_rotate_async(
     on_update: OnStatusFn,
     _command_cli: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
 ) {
-    let now = now_ms();
-    if !session_id.is_empty()
-        && super::engine::is_session_blocked(session_id.clone(), from_stream, Some(now))
-            .ok()
-            .and_then(|v| v.as_bool())
-            == Some(true)
-    {
-        return;
-    }
-    if get_options().ok().and_then(|v| v["auto"].as_bool()) != Some(true) {
-        return;
-    }
-    if !session_id.is_empty() {
-        pending_insert(&session_id);
-        // A new limit event starts a new round of automatic retries.
-        wst_lock().retries = 0;
-    }
-    let rec_guard = is_limit_reason(&why).then(RecoveryGuard::enter);
-    let (last, streak) = {
-        let mut g = wst_lock();
-        if now - g.last > 180_000.0 {
-            g.streak = 0;
-        }
-        (g.last, g.streak)
+    let rec_guard = match await_rotation_turn(&why, session_id, from_stream, &on_update).await {
+        TurnDecision::Abort => return,
+        TurnDecision::Run(guard) => guard,
     };
-    let locked = super::engine::lock_holder(Some(now))
-        .ok()
-        .and_then(|v| v.as_str().map(|s| !s.is_empty()))
-        .unwrap_or(false);
-    let decision = decide(serde_json::json!({
-        "now": now,
-        "last": last,
-        "streak": streak,
-        "locked": locked,
-        "pending": !pending_is_empty(),
-    }))
-    .unwrap_or(Value::Null);
-    if let Some(retry_ms) = decision["retryMs"].as_f64() {
-        drop(rec_guard);
-        let cancel_at = rotate_cancel_token();
-        let wait_ms = retry_ms.max(100.0) as u64;
-        let mut elapsed = 0u64;
-        while elapsed < wait_ms {
-            if rotation_cancelled(cancel_at) || pending_is_empty() {
-                return;
-            }
-            let chunk = (wait_ms - elapsed).min(250);
-            tokio::time::sleep(Duration::from_millis(chunk)).await;
-            elapsed += chunk;
-        }
-        if rotation_cancelled(cancel_at) || pending_is_empty() {
-            return;
-        }
-        Box::pin(trigger_rotate_async(
-            why,
-            String::new(),
-            false,
-            sidecar_url,
-            restart_sidecar,
-            on_update,
-            _command_cli,
-        ))
-        .await;
-        return;
-    }
-    if decision["run"].as_bool() != Some(true) {
-        if let Some(g) = rec_guard {
-            g.finish();
-        }
-        if decision["pause"].as_bool() == Some(true) {
-            let msg = "auto-rotate paused: 10 rotations in a row, it tries again in 3 minutes".to_string();
-            let _ = auto_status(msg.clone(), Some(true), None);
-            on_update(StatusEvent {
-                rotating: false,
-                recovering: Some(false),
-                message: msg,
-                ..Default::default()
-            });
-        }
-        return;
-    }
+    let now = now_ms();
     {
         let mut g = wst_lock();
         g.last = now;
@@ -700,5 +757,36 @@ mod tests {
         let block = take_block(&mut buffer).expect("the block is complete now");
         assert_eq!(block, "data: {\"t\":\"ñ\"}");
         assert!(take_block(&mut buffer).is_none(), "buffer drained");
+    }
+
+    #[test]
+    fn retry_loop_runs_hundreds_of_waits_on_a_small_stack() {
+        let handle = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                super::pending_insert("ses_retry_stack_test");
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let mut count = 0usize;
+                let decision = rt.block_on(super::run_turn_loop(
+                    |_sid, _from| {
+                        count += 1;
+                        if count <= 600 {
+                            super::RetryStep::RetryMs(1)
+                        } else {
+                            super::RetryStep::Proceed(None)
+                        }
+                    },
+                    "ses_retry_stack_test".into(),
+                    true,
+                ));
+                let _ = super::pending_take_all();
+                assert_eq!(count, 601);
+                assert!(matches!(decision, super::TurnDecision::Run(None)));
+            })
+            .unwrap();
+        handle.join().unwrap();
     }
 }

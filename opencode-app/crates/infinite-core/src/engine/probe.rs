@@ -4,10 +4,10 @@ use super::net::{drop_gate_tunnels, percent_encode_component, sidecar_client};
 use super::tor_proxy::refill_pool_if_proxy;
 use super::warp::{new_warp_registration, run_warp, warp_direct_stop};
 use super::{
-    PROBE_MODEL, apply_mode, attempt_label, auto_status, cancellable_sleep, cut_after,
+    apply_mode, attempt_label, auto_status, cancellable_sleep, cut_after,
     emit_rotate_progress, find_trailing_barren_resume_id, get_mode, is_burned, is_cancelled,
-    load_saved, now_ms, pinned, proxy_env, remember_result, rotate_cancellable, st, superseded,
-    switch_ticket, touch_lock,
+    load_saved, now_ms, pinned, probe_model, proxy_env, remember_result, rotate_cancellable, st,
+    superseded, switch_ticket, touch_lock,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -111,10 +111,13 @@ pub(super) async fn probe_ip_impl(
     if is_cancelled(cancel_at) {
         return Ok("stopped".into());
     }
+    // The caller's model wins (a hunt names one), then the setting, then the built-in default.
+    let setting = probe_model();
     let m = model
         .as_ref()
         .and_then(|v| v.as_str())
-        .unwrap_or(PROBE_MODEL);
+        .filter(|s| !s.is_empty())
+        .unwrap_or(setting.as_str());
     let sidecar = st()
         .lock()
         .ok()
